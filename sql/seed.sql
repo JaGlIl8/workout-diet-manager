@@ -1,0 +1,30 @@
+INSERT INTO activities (code, name_zh, kind, met, supports_distance) VALUES
+('running',     N'跑步',     'cardio',   8.0, 1),
+('walking',     N'快走',     'cardio',   4.3, 1),
+('cycling',     N'騎腳踏車', 'cardio',   7.5, 1),
+('swimming',    N'游泳',     'cardio',   6.0, 1),
+('jump_rope',   N'跳繩',     'cardio',  11.0, 0),
+('squat',       N'深蹲',     'strength', 5.0, 0),
+('push_up',     N'伏地挺身', 'strength', 3.8, 0),
+('pull_up',     N'引體向上', 'strength', 3.8, 0),
+('sit_up',      N'仰臥起坐', 'strength', 3.8, 0),
+('lunge',       N'弓箭步',   'strength', 3.8, 0),
+('plank',       N'平板支撐', 'strength', 3.8, 0),
+('deadlift',    N'硬舉',     'strength', 6.0, 0),
+('bench_press', N'臥推',     'strength', 5.0, 0);
+
+INSERT INTO nutrients (code, name_zh, unit) VALUES
+('vit_a',     N'維生素 A',   N'μg'),
+('vit_b1',    N'維生素 B1',  N'mg'),
+('vit_b2',    N'維生素 B2',  N'mg'),
+('vit_b6',    N'維生素 B6',  N'mg'),
+('vit_b12',   N'維生素 B12', N'μg'),
+('vit_c',     N'維生素 C',   N'mg'),
+('vit_d',     N'維生素 D',   N'μg'),
+('vit_e',     N'維生素 E',   N'mg'),
+('folate',    N'葉酸',       N'μg'),
+('calcium',   N'鈣',         N'mg'),
+('iron',      N'鐵',         N'mg'),
+('magnesium', N'鎂',         N'mg'),
+('zinc',      N'鋅',         N'mg'),
+('omega3',    N'Omega-3',    N'mg');

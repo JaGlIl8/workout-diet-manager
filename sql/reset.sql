@@ -1,0 +1,17 @@
+DROP TABLE IF EXISTS weekly_reviews;
+DROP TABLE IF EXISTS goal_proposals;
+DROP TABLE IF EXISTS ai_messages;
+DROP TABLE IF EXISTS supplement_logs;
+DROP TABLE IF EXISTS supplement_nutrients;
+DROP TABLE IF EXISTS supplements;
+DROP TABLE IF EXISTS nutrients;
+DROP TABLE IF EXISTS my_foods;
+DROP TABLE IF EXISTS meal_items;
+DROP TABLE IF EXISTS meals;
+DROP TABLE IF EXISTS nutrition_targets;
+DROP TABLE IF EXISTS workouts;
+DROP TABLE IF EXISTS goals;
+DROP TABLE IF EXISTS activities;
+DROP TABLE IF EXISTS body_weights;
+DROP TABLE IF EXISTS user_profiles;
+DROP TABLE IF EXISTS users;
