@@ -4,48 +4,30 @@ from datetime import date
 from goal_rules import check_goal, plan_goal_change
 
 
-def goal(kind="cardio", supports_distance=True, goal_type="days", target_value=3, **cond):
-    values = dict(min_minutes=None, min_distance_km=None, min_sets=None, min_reps=None)
-    values.update(cond)
-    return check_goal(kind, supports_distance, goal_type, target_value, **values)
+class CheckGoalTest(unittest.TestCase):
+    def test_weekly_fifteen_km(self):
+        self.assertIsNone(check_goal("distance", 15))
 
+    def test_half_km_is_ok(self):
+        self.assertIsNone(check_goal("distance", 12.5))
 
-class DaysGoalTest(unittest.TestCase):
-    def test_run_three_days_thirty_minutes(self):
-        self.assertIsNone(goal(min_minutes=30))
+    def test_weekly_volume_from_calculator(self):
+        self.assertIsNone(check_goal("volume", 40 * 3 * 12 * 2))
 
-    def test_squat_three_days_three_sets_of_twelve(self):
-        self.assertIsNone(goal(kind="strength", supports_distance=False, min_sets=3, min_reps=12))
+    def test_reps_must_be_integer(self):
+        self.assertIsNotNone(check_goal("reps", 100.5))
 
-    def test_eight_days_is_rejected(self):
-        self.assertIsNotNone(goal(target_value=8))
+    def test_minutes_must_be_integer(self):
+        self.assertIsNotNone(check_goal("minutes", 30.5))
 
-    def test_half_day_is_rejected(self):
-        self.assertIsNotNone(goal(target_value=2.5))
+    def test_zero_is_rejected(self):
+        self.assertIsNotNone(check_goal("distance", 0))
 
-    def test_cardio_with_sets_is_rejected(self):
-        self.assertIsNotNone(goal(min_sets=3))
+    def test_too_large_is_rejected(self):
+        self.assertIsNotNone(check_goal("distance", 5000))
 
-    def test_distance_condition_needs_distance_activity(self):
-        self.assertIsNotNone(goal(supports_distance=False, min_distance_km=3))
-
-
-class TotalGoalTest(unittest.TestCase):
-    def test_weekly_thirty_km(self):
-        self.assertIsNone(goal(goal_type="total_distance", target_value=30))
-
-    def test_distance_goal_on_jump_rope_is_rejected(self):
-        self.assertIsNotNone(goal(goal_type="total_distance", supports_distance=False, target_value=30))
-
-    def test_total_minutes_with_condition_is_rejected(self):
-        self.assertIsNotNone(goal(goal_type="total_minutes", target_value=150, min_minutes=30))
-
-    def test_total_sets_for_strength(self):
-        self.assertIsNone(goal(kind="strength", supports_distance=False, goal_type="total_sets",
-                               target_value=12, min_reps=10))
-
-    def test_total_sets_for_cardio_is_rejected(self):
-        self.assertIsNotNone(goal(goal_type="total_sets", target_value=12))
+    def test_unknown_metric(self):
+        self.assertIsNotNone(check_goal("days", 3))
 
 
 class PlanGoalChangeTest(unittest.TestCase):

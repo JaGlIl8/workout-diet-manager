@@ -6,10 +6,11 @@ from pydantic import BaseModel, Field
 
 from auth import current_user
 from db import get_conn
+from goal_rules import UNITS
 from weeks import editable_range, is_editable, require_week_start, today_local, week_start
 from workout_rules import check_metrics
 
-router = APIRouter(tags=["運動"])
+router = APIRouter(tags=["workouts"])
 
 
 class WorkoutIn(BaseModel):
@@ -35,13 +36,11 @@ def ensure_editable(d, user):
 
 
 def validate_workout(cursor, w: WorkoutIn):
-    cursor.execute("SELECT kind, supports_distance FROM activities WHERE id = ?", (w.activity_id,))
+    cursor.execute("SELECT goal_metric FROM activities WHERE id = ?", (w.activity_id,))
     activity = cursor.fetchone()
     if activity is None:
         raise HTTPException(status_code=400, detail="找不到這個運動項目")
-    error = check_metrics(
-        activity[0], bool(activity[1]), w.minutes, w.distance_km, w.sets, w.reps, w.weight_kg
-    )
+    error = check_metrics(activity[0], w.minutes, w.distance_km, w.sets, w.reps, w.weight_kg)
     if error:
         raise HTTPException(status_code=400, detail=error)
 
@@ -51,12 +50,12 @@ def list_activities(user: dict = Depends(current_user)):
     conn = get_conn()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT id, code, name_zh, kind, supports_distance FROM activities ORDER BY id")
+        cursor.execute("SELECT id, code, name_zh, kind, goal_metric FROM activities ORDER BY id")
         rows = cursor.fetchall()
     finally:
         conn.close()
     return [
-        {"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "supports_distance": bool(r[4])}
+        {"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "metric": r[4], "unit": UNITS[r[4]]}
         for r in rows
     ]
 
