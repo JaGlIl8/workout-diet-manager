@@ -7,11 +7,13 @@ from fastapi.responses import FileResponse
 
 from auth import current_user
 from goals import router as goals_router
+from progress import router as progress_router
 from workouts import router as workouts_router
 
 app = FastAPI()
 app.include_router(workouts_router)
 app.include_router(goals_router)
+app.include_router(progress_router)
 
 
 @app.get("/")
