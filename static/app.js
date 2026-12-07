@@ -39,7 +39,7 @@ const state = {
   goals: null,
   dataWeek: null,
   selectedWorkout: null,
-  form: null,
+  panel: null,
   loading: false,
   loadError: null,
   tab: "workout",
@@ -221,7 +221,7 @@ async function refresh() {
 }
 
 function changeWeek(days) {
-  state.form = null;
+  state.panel = null;
   state.viewWeek = addDays(state.viewWeek, days);
   refresh();
 }
@@ -272,7 +272,7 @@ function renderWeekBar() {
 function renderTabs() {
   const tab = (key, label) => el("button", {
     class: state.tab === key ? "active" : "",
-    onclick: () => { state.tab = key; state.form = null; render(); },
+    onclick: () => { state.tab = key; state.panel = null; render(); },
   }, label);
   return el("div", { class: "tabs" }, tab("workout", "運動"), tab("food", "飲食"));
 }
@@ -363,7 +363,7 @@ function renderProgress() {
     card.append(
       el("p", { class: "muted", text: "這週沒有設定目標。" }),
       actionButtons(),
-      renderFormSlot());
+      renderPanelSlot());
     return card;
   }
 
@@ -392,15 +392,21 @@ function renderProgress() {
       el("div", { class: "bar" },
         el("div", { style: `width:${Math.min(g.percent, 100)}%;background:${styleOf(g.activity_id).color}` })))),
     actionButtons(),
-    renderFormSlot(),
+    renderPanelSlot(),
   );
   return card;
 }
 
 function actionButtons() {
+  const button = (kind, label) => el("button", {
+    type: "button",
+    "data-panel-btn": kind,
+    class: panelKey(state.panel) === kind ? "toggle active" : "toggle",
+    onclick: () => togglePanel(kind),
+  }, label);
   return el("div", { class: "row-buttons" },
-    canEditViewWeek() ? el("button", { onclick: () => openWorkoutForm(null) }, "＋ 新增紀錄") : null,
-    el("button", { onclick: openGoalsSheet }, "管理目標"));
+    canEditViewWeek() ? button("workout", "＋ 新增紀錄") : null,
+    button("goals", "管理目標"));
 }
 
 function renderRecords() {
@@ -445,21 +451,6 @@ function renderFoodPlaceholder() {
     el("p", { class: "muted", text: "即將推出：拍照記錄飲食、營養目標、保健食品。" }));
 }
 
-function openSheet(title, body) {
-  const root = document.getElementById("sheet-root");
-  const close = () => { fill(root); document.removeEventListener("keydown", onKey); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
-  document.addEventListener("keydown", onKey);
-  const overlay = el("div", { class: "sheet-overlay", onclick: (e) => { if (e.target === overlay) close(); } },
-    el("div", { class: "sheet", role: "dialog", "aria-label": title },
-      el("div", { class: "sheet-head" },
-        el("h2", { text: title }),
-        el("button", { class: "icon-btn", "aria-label": "關閉", onclick: close }, "×")),
-      body));
-  fill(root, overlay);
-  return close;
-}
-
 function numberField(label, value, oninput, { step = "1", inputmode = "numeric", placeholder = "" } = {}) {
   return el("label", { class: "field" },
     el("span", { text: label }),
@@ -470,49 +461,85 @@ function numberField(label, value, oninput, { step = "1", inputmode = "numeric",
     }));
 }
 
-function activitySelect(selectedId, onchange, excludeIds = new Set()) {
-  const select = el("select", { onchange: (e) => onchange(Number(e.target.value)) });
-  for (const [metric, label] of METRIC_GROUPS) {
-    const options = state.activities.filter((a) => a.metric === metric && !excludeIds.has(a.id));
-    if (options.length === 0) continue;
-    select.append(el("optgroup", { label },
-      options.map((a) => el("option", { value: a.id, selected: a.id === selectedId }, a.name))));
-  }
-  return select;
+const PANEL_MS = 300;
+let panelSlide = null;
+let panelBusy = false;
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-let formSlide = null;
+function panelKey(panel) {
+  if (!panel) return null;
+  if (panel.kind === "goals") return "goals";
+  return panel.existing ? "edit" : "workout";
+}
 
-function openWorkoutForm(existing, presetActivityId = null) {
-  state.form = { existing, presetActivityId, opened: false };
-  render();
-  requestAnimationFrame(() => {
-    if (!formSlide || !state.form) return;
-    formSlide.classList.add("open");
-    state.form.opened = true;
-    setTimeout(() => formSlide && formSlide.scrollIntoView({ block: "nearest", behavior: "smooth" }), 120);
+function updatePanelButtons() {
+  document.querySelectorAll("[data-panel-btn]").forEach((b) => {
+    b.classList.toggle("active", panelKey(state.panel) === b.dataset.panelBtn);
   });
 }
 
-function closeWorkoutForm() {
-  state.form = null;
-  if (formSlide) formSlide.classList.remove("open");
+async function openPanel(panel) {
+  if (panelBusy) return;
+  panelBusy = true;
+  try {
+    if (state.panel) {
+      closePanel();
+      await wait(PANEL_MS);
+    }
+    state.panel = { ...panel, opened: false };
+    render();
+    if (panelSlide) panelSlide.getBoundingClientRect();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (panelSlide && state.panel) {
+      panelSlide.classList.add("open");
+      state.panel.opened = true;
+      setTimeout(() => panelSlide && panelSlide.scrollIntoView({ block: "nearest", behavior: "smooth" }), 120);
+    }
+  } finally {
+    panelBusy = false;
+  }
 }
 
-function renderFormSlot() {
-  if (!state.form) {
-    formSlide = null;
+function closePanel() {
+  state.panel = null;
+  if (panelSlide) panelSlide.classList.remove("open");
+  updatePanelButtons();
+}
+
+function togglePanel(kind) {
+  if (panelBusy) return;
+  if (panelKey(state.panel) === kind) {
+    closePanel();
+    return;
+  }
+  openPanel(kind === "goals"
+    ? { kind: "goals", view: "list", editing: null }
+    : { kind: "workout", existing: null, presetActivityId: null });
+}
+
+function openWorkoutForm(existing, presetActivityId = null) {
+  openPanel({ kind: "workout", existing, presetActivityId });
+}
+
+function renderPanelSlot() {
+  if (!state.panel) {
+    panelSlide = null;
     return null;
   }
-  const inner = buildWorkoutForm(state.form.existing, state.form.presetActivityId);
-  formSlide = el("div", { class: state.form.opened ? "slide open" : "slide" },
+  const inner = state.panel.kind === "goals"
+    ? buildGoalsPanel()
+    : buildWorkoutForm(state.panel.existing, state.panel.presetActivityId);
+  panelSlide = el("div", { class: state.panel.opened ? "slide open" : "slide" },
     el("div", { class: "slide-inner" }, inner));
-  return formSlide;
+  return panelSlide;
 }
 
-function activityPicker(selectedId, onpick) {
+function activityPicker(selectedId, onpick, hidden = new Set()) {
   return METRIC_GROUPS.map(([metric, label]) => {
-    const items = state.activities.filter((a) => a.metric === metric);
+    const items = state.activities.filter((a) => a.metric === metric && !hidden.has(a.id));
     if (items.length === 0) return null;
     return [
       el("div", { class: "cat", text: label }),
@@ -613,8 +640,8 @@ function buildWorkoutForm(existing, presetActivityId) {
   }
 
   async function finish(message, week) {
-    closeWorkoutForm();
-    await new Promise((resolve) => setTimeout(resolve, 280));
+    closePanel();
+    await wait(PANEL_MS);
     if (week) state.viewWeek = week;
     await refresh();
     toast(message);
@@ -675,7 +702,7 @@ function buildWorkoutForm(existing, presetActivityId) {
       ] : null,
       error,
       el("div", { class: "row-buttons" },
-        el("button", { type: "button", onclick: closeWorkoutForm }, "取消"),
+        el("button", { type: "button", onclick: closePanel }, "取消"),
         form.activity_id && !showPicker ? el("button", { type: "button", class: "save-btn", onclick: save }, "儲存") : null),
       existing ? el("button", { type: "button", class: "danger-btn", onclick: remove }, "刪除這筆紀錄") : null,
     );
@@ -692,64 +719,76 @@ function effectiveText() {
   return `這週已經有運動紀錄，新增或修改的目標會從下週（${shortDate(week)} 起）開始生效。`;
 }
 
-function openGoalsSheet() {
-  const body = el("div");
-  const close = openSheet("管理目標", body);
+function buildGoalsPanel() {
+  const panel = state.panel;
+  const box = el("div", { class: "form-box" });
+  const showList = () => { panel.view = "list"; panel.editing = null; draw(); };
+  const showForm = (goal) => { panel.view = "form"; panel.editing = goal; draw(); };
 
-  const goalRow = (g, note) => el("div", { class: "goal" },
-    el("div", { class: "goal-top" },
-      el("span", { text: g.activity_name }),
-      el("span", { text: `每週 ${fmt(g.target_value)} ${g.unit}` })),
-    note ? el("div", { class: "small muted", text: note }) : null,
-    g.end_week === null ? el("div", { style: "display: flex; gap: 16px; margin-top: 4px" },
-      el("button", { class: "link-btn", onclick: () => { close(); openGoalForm(g); } }, "修改"),
-      el("button", { class: "link-btn danger", onclick: () => stopGoal(g, close) }, "停止")) : null);
+  function draw() {
+    fill(box, panel.view === "form" ? goalForm(panel.editing, showList) : goalList(showForm));
+  }
 
-  const current = state.goals.goals.map((g) => goalRow(g,
-    g.end_week ? `${shortDate(g.end_week)} 那週起不再追蹤` : null));
-  const upcoming = state.goals.upcoming.map((g) => goalRow(g, `${shortDate(g.start_week)} 那週開始生效`));
-
-  fill(body,
-    el("div", { class: "hint", text: effectiveText() }),
-    el("h2", { text: "目前的目標", style: "margin-bottom: 8px" }),
-    current.length ? current : el("p", { class: "muted", text: "還沒有目標。" }),
-    upcoming.length ? el("h2", { text: "即將生效", style: "margin: 14px 0 8px" }) : null,
-    upcoming,
-    el("button", { class: "primary", style: "margin-top: 12px", onclick: () => { close(); openGoalForm(null); } }, "＋ 新增目標"),
-  );
+  draw();
+  return box;
 }
 
-async function stopGoal(goal, closeList) {
-  const message = `確定要停止「${goal.activity_name}」的目標嗎？\n${effectiveText()}`;
-  if (!confirm(message)) return;
+function goalList(showForm) {
+  const row = (g, note) => el("div", { class: "goal" },
+    el("div", { class: "goal-top" },
+      el("span", { class: "goal-name" }, icon(g.activity_id, 26), el("span", { text: g.activity_name })),
+      el("span", { text: `每週 ${fmt(g.target_value)} ${g.unit}` })),
+    note ? el("div", { class: "small muted", text: note }) : null,
+    g.end_week === null ? el("div", { class: "goal-actions" },
+      el("button", { type: "button", class: "link-btn", onclick: () => showForm(g) }, "修改"),
+      el("button", { type: "button", class: "link-btn danger", onclick: () => stopGoal(g) }, "停止")) : null);
+
+  const current = state.goals.goals.map((g) => row(g, g.end_week ? `${shortDate(g.end_week)} 那週起不再追蹤` : null));
+  const upcoming = state.goals.upcoming.map((g) => row(g, `${shortDate(g.start_week)} 那週開始生效`));
+
+  return [
+    el("div", { class: "form-title", text: "管理目標" }),
+    el("div", { class: "hint", text: effectiveText() }),
+    el("div", { class: "field-label", text: "目前的目標" }),
+    current.length ? current : el("p", { class: "muted", text: "還沒有目標。" }),
+    upcoming.length ? [el("div", { class: "field-label", style: "margin-top:12px", text: "即將生效" }), upcoming] : null,
+    el("div", { class: "row-buttons", style: "margin-top:12px" },
+      el("button", { type: "button", onclick: closePanel }, "取消"),
+      el("button", { type: "button", class: "save-btn", onclick: () => showForm(null) }, "＋ 新增目標")),
+  ];
+}
+
+async function stopGoal(goal) {
+  if (!confirm(`確定要停止「${goal.activity_name}」的目標嗎？\n${effectiveText()}`)) return;
   try {
     const result = await api("DELETE", `/goals/${goal.id}`);
-    closeList();
+    if (state.panel) state.panel.view = "list";
     await refresh();
     toast(result.status === "deleted" ? "已刪除目標" : `已停止，${shortDate(result.effective_week)} 那週起不再追蹤`);
-    openGoalsSheet();
   } catch (e) {
     toast(e.message);
   }
 }
 
-function openGoalForm(existing) {
+function goalForm(existing, back) {
   const taken = new Set([...state.goals.goals, ...state.goals.upcoming]
     .filter((g) => g.end_week === null)
     .map((g) => g.activity_id));
-  const choices = state.activities.filter((a) => !taken.has(a.id));
-  if (!existing && choices.length === 0) {
-    toast("所有項目都已經有目標了");
-    return;
+  const wrap = el("div");
+
+  if (!existing && state.activities.every((a) => taken.has(a.id))) {
+    fill(wrap,
+      el("p", { class: "muted", text: "所有項目都已經有目標了。" }),
+      el("button", { type: "button", onclick: back }, "返回"));
+    return wrap;
   }
 
   const form = {
-    activity_id: existing ? existing.activity_id : choices[0].id,
+    activity_id: existing ? existing.activity_id : null,
     target: existing ? existing.target_value : null,
     calc: { weight: null, sets: null, reps: null, times: null },
   };
-  const body = el("div");
-  const close = openSheet(existing ? `修改目標：${existing.activity_name}` : "新增目標", body);
+  let showPicker = !existing;
   const error = el("div", { class: "error" });
   let targetInput = null;
 
@@ -766,15 +805,15 @@ function openGoalForm(existing) {
       }
     };
     const set = (key) => (v) => { form.calc[key] = v; recalc(); };
-    const node = el("div", {},
+    queueMicrotask(recalc);
+    return [
       el("div", { class: "grid-4" },
         numberField("重量 kg", form.calc.weight, set("weight"), { step: "0.5", inputmode: "decimal" }),
         numberField("組數", form.calc.sets, set("sets")),
         numberField("次數", form.calc.reps, set("reps")),
         numberField("每週次數", form.calc.times, set("times"))),
-      result);
-    queueMicrotask(recalc);
-    return node;
+      result,
+    ];
   }
 
   async function save() {
@@ -787,17 +826,24 @@ function openGoalForm(existing) {
       const result = existing
         ? await api("PUT", `/goals/${existing.id}`, { target_value: form.target })
         : await api("POST", "/goals", { activity_id: form.activity_id, target_value: form.target });
-      close();
+      if (state.panel) { state.panel.view = "list"; state.panel.editing = null; }
       await refresh();
       toast(`已儲存，${shortDate(result.effective_week)} 那週開始生效`);
-      openGoalsSheet();
     } catch (e) {
       error.textContent = e.message;
     }
   }
 
+  function pick(id) {
+    if (id !== form.activity_id) form.target = null;
+    form.activity_id = id;
+    showPicker = false;
+    draw();
+  }
+
   function draw() {
-    const metric = metricOf(form.activity_id);
+    const ready = form.activity_id && !showPicker;
+    const metric = ready ? metricOf(form.activity_id) : null;
     const integer = metric === "reps" || metric === "minutes";
     targetInput = el("input", {
       type: "number", min: "0",
@@ -806,21 +852,32 @@ function openGoalForm(existing) {
       value: form.target ?? "",
       oninput: (e) => { form.target = e.target.value === "" ? null : Number(e.target.value); },
     });
-    fill(body,
+    const chosen = ready && !existing
+      ? el("div", { class: "chosen" },
+          icon(form.activity_id, 40),
+          el("span", { class: "chosen-name", text: state.activityById[form.activity_id].name }),
+          el("button", { type: "button", class: "link-btn", onclick: () => { showPicker = true; draw(); } }, "更換項目"))
+      : null;
+
+    fill(wrap,
+      el("div", { class: "form-title", text: existing ? `修改目標：${existing.activity_name}` : "新增目標" }),
       el("div", { class: "hint", text: effectiveText() }),
-      existing ? null : el("label", { class: "field" },
-        el("span", { text: "項目" }),
-        activitySelect(form.activity_id, (id) => { form.activity_id = id; form.target = null; draw(); }, taken)),
-      metric === "volume" ? calculator() : null,
-      el("label", { class: "field" },
-        el("span", { text: `每週目標（${unitOf(metric)}）` }),
-        targetInput),
+      showPicker ? activityPicker(form.activity_id, pick, taken) : chosen,
+      ready ? [
+        metric === "volume" ? calculator() : null,
+        el("label", { class: "field" },
+          el("span", { text: `每週目標（${unitOf(metric)}）` }),
+          targetInput),
+      ] : null,
       error,
-      el("button", { class: "primary", onclick: save }, "儲存"),
+      el("div", { class: "row-buttons" },
+        el("button", { type: "button", onclick: back }, "返回"),
+        ready ? el("button", { type: "button", class: "save-btn", onclick: save }, "儲存") : null),
     );
   }
 
   draw();
+  return wrap;
 }
 
 async function init() {
