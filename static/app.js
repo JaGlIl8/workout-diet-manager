@@ -39,6 +39,7 @@ const state = {
   goals: null,
   dataWeek: null,
   selectedWorkout: null,
+  form: null,
   loading: false,
   loadError: null,
   tab: "workout",
@@ -220,6 +221,7 @@ async function refresh() {
 }
 
 function changeWeek(days) {
+  state.form = null;
   state.viewWeek = addDays(state.viewWeek, days);
   refresh();
 }
@@ -270,7 +272,7 @@ function renderWeekBar() {
 function renderTabs() {
   const tab = (key, label) => el("button", {
     class: state.tab === key ? "active" : "",
-    onclick: () => { state.tab = key; render(); },
+    onclick: () => { state.tab = key; state.form = null; render(); },
   }, label);
   return el("div", { class: "tabs" }, tab("workout", "運動"), tab("food", "飲食"));
 }
@@ -360,7 +362,8 @@ function renderProgress() {
   if (p.goals.length === 0) {
     card.append(
       el("p", { class: "muted", text: "這週沒有設定目標。" }),
-      el("button", { onclick: openGoalsSheet }, "設定目標"));
+      actionButtons(),
+      renderFormSlot());
     return card;
   }
 
@@ -373,22 +376,31 @@ function renderProgress() {
       el("div", { id: "ring-center", class: "ring-center" })),
     p.all_achieved ? el("div", { class: "banner", text: "這週的目標全部達成了 🎉" }) : null,
     el("div", { class: "legend" },
-      ringGoals.map((g) => el("div", { class: "legend-row" },
+      ringGoals.map((g) => el("div", {
+        class: canEditViewWeek() ? "legend-row clickable" : "legend-row",
+        onclick: canEditViewWeek() ? () => openWorkoutForm(null, g.activity_id) : null,
+      },
         icon(g.activity_id, 22),
         el("span", { class: "legend-name", text: g.activity_name }),
         el("span", { class: g.achieved ? "small success" : "small muted",
-          text: `${fmt(g.done)} / ${fmt(g.target)} ${g.unit} · ${g.percent}%` })))),
+          text: `${fmt(g.done)} / ${fmt(g.target)} ${g.unit} · ${g.percent}%` }),
+        canEditViewWeek() ? el("span", { class: "legend-add", text: "＋" }) : null))),
     extraGoals.map((g) => el("div", { class: "goal" },
       el("div", { class: "goal-top" },
         el("span", {}, icon(g.activity_id, 22), ` ${g.activity_name}`),
         el("span", { class: "muted small", text: `${fmt(g.done)} / ${fmt(g.target)} ${g.unit}` })),
       el("div", { class: "bar" },
         el("div", { style: `width:${Math.min(g.percent, 100)}%;background:${styleOf(g.activity_id).color}` })))),
-    el("div", { class: "row-buttons" },
-      canEditViewWeek() ? el("button", { onclick: () => openWorkoutSheet(null) }, "＋ 新增紀錄") : null,
-      el("button", { onclick: openGoalsSheet }, "管理目標")),
+    actionButtons(),
+    renderFormSlot(),
   );
   return card;
+}
+
+function actionButtons() {
+  return el("div", { class: "row-buttons" },
+    canEditViewWeek() ? el("button", { onclick: () => openWorkoutForm(null) }, "＋ 新增紀錄") : null,
+    el("button", { onclick: openGoalsSheet }, "管理目標"));
 }
 
 function renderRecords() {
@@ -398,9 +410,6 @@ function renderRecords() {
 
   if (list.length === 0) {
     card.append(el("p", { class: "muted", text: "這週還沒有紀錄。" }));
-    if (canEditViewWeek() && state.progress.goals.length === 0) {
-      card.append(el("button", { onclick: () => openWorkoutSheet(null) }, "＋ 新增紀錄"));
-    }
     return card;
   }
 
@@ -416,7 +425,7 @@ function renderRecords() {
           el("div", { class: "muted small", text: detailOf(w) })),
         w.editable ? el("button", {
           class: "edit-btn",
-          onclick: (e) => { e.stopPropagation(); openWorkoutSheet(w); },
+          onclick: (e) => { e.stopPropagation(); openWorkoutForm(w); },
         }, "編輯") : null));
     }
   }
@@ -472,20 +481,65 @@ function activitySelect(selectedId, onchange, excludeIds = new Set()) {
   return select;
 }
 
-function openWorkoutSheet(existing) {
+let formSlide = null;
+
+function openWorkoutForm(existing, presetActivityId = null) {
+  state.form = { existing, presetActivityId, opened: false };
+  render();
+  requestAnimationFrame(() => {
+    if (!formSlide || !state.form) return;
+    formSlide.classList.add("open");
+    state.form.opened = true;
+    setTimeout(() => formSlide && formSlide.scrollIntoView({ block: "nearest", behavior: "smooth" }), 120);
+  });
+}
+
+function closeWorkoutForm() {
+  state.form = null;
+  if (formSlide) formSlide.classList.remove("open");
+}
+
+function renderFormSlot() {
+  if (!state.form) {
+    formSlide = null;
+    return null;
+  }
+  const inner = buildWorkoutForm(state.form.existing, state.form.presetActivityId);
+  formSlide = el("div", { class: state.form.opened ? "slide open" : "slide" },
+    el("div", { class: "slide-inner" }, inner));
+  return formSlide;
+}
+
+function activityPicker(selectedId, onpick) {
+  return METRIC_GROUPS.map(([metric, label]) => {
+    const items = state.activities.filter((a) => a.metric === metric);
+    if (items.length === 0) return null;
+    return [
+      el("div", { class: "cat", text: label }),
+      el("div", { class: "picker-grid" },
+        items.map((a) => el("button", {
+          type: "button",
+          class: a.id === selectedId ? "pick on" : "pick",
+          onclick: () => onpick(a.id),
+        }, icon(a.id, 40), el("span", { text: a.name })))),
+    ];
+  });
+}
+
+function buildWorkoutForm(existing, presetActivityId) {
   const defaultDate = state.viewWeek === state.thisWeek ? state.today : addDays(state.viewWeek, 6);
   const form = existing
     ? { ...existing }
-    : { logged_on: defaultDate, activity_id: state.activities[0].id };
+    : { logged_on: defaultDate, activity_id: presetActivityId };
+  let showPicker = !form.activity_id;
   const oldAmount = existing ? amountOf(metricOf(existing.activity_id), existing) : 0;
 
-  const body = el("div");
-  const close = openSheet(existing ? "編輯紀錄" : "新增紀錄", body);
-
+  const box = el("div", { class: "form-box" });
   const preview = el("div", { class: "hint" });
   const error = el("div", { class: "error" });
 
   function updatePreview() {
+    if (!form.activity_id) return;
     const metric = metricOf(form.activity_id);
     const amount = amountOf(metric, form);
     let text = `這筆是 ${fmt(amount)} ${unitOf(metric)}`;
@@ -507,14 +561,15 @@ function openWorkoutSheet(existing) {
       draw();
     };
     return [
-      el("label", { class: "field" }, el("span", { text: "日期" })),
+      el("div", { class: "field-label", text: "日期" }),
       el("div", { class: "segmented" },
-        el("button", { class: chipWeek === editableFrom() ? "active" : "", onclick: () => pickWeek(editableFrom()) }, "上週"),
-        el("button", { class: chipWeek === state.thisWeek ? "active" : "", onclick: () => pickWeek(state.thisWeek) }, "本週")),
+        el("button", { type: "button", class: chipWeek === editableFrom() ? "active" : "", onclick: () => pickWeek(editableFrom()) }, "上週"),
+        el("button", { type: "button", class: chipWeek === state.thisWeek ? "active" : "", onclick: () => pickWeek(state.thisWeek) }, "本週")),
       el("div", { class: "days" },
         [0, 1, 2, 3, 4, 5, 6].map((i) => {
           const day = addDays(chipWeek, i);
           return el("button", {
+            type: "button",
             class: day === form.logged_on ? "active" : "",
             disabled: day > state.today || day < editableFrom(),
             onclick: () => { form.logged_on = day; draw(); },
@@ -546,27 +601,35 @@ function openWorkoutSheet(existing) {
   }
 
   function payload() {
-    const metric = metricOf(form.activity_id);
-    const pick = (keys) => Object.fromEntries(
-      ["minutes", "distance_km", "sets", "reps", "weight_kg"].map((k) => [k, keys.includes(k) ? form[k] ?? null : null]));
     const fields = {
       distance: ["distance_km", "minutes"],
       volume: ["weight_kg", "sets", "reps"],
       reps: ["sets", "reps"],
       minutes: ["minutes"],
-    }[metric];
-    return { logged_on: form.logged_on, activity_id: form.activity_id, note: form.note || "", ...pick(fields) };
+    }[metricOf(form.activity_id)];
+    const values = Object.fromEntries(
+      ["minutes", "distance_km", "sets", "reps", "weight_kg"].map((k) => [k, fields.includes(k) ? form[k] ?? null : null]));
+    return { logged_on: form.logged_on, activity_id: form.activity_id, note: form.note || "", ...values };
+  }
+
+  async function finish(message, week) {
+    closeWorkoutForm();
+    await new Promise((resolve) => setTimeout(resolve, 280));
+    if (week) state.viewWeek = week;
+    await refresh();
+    toast(message);
   }
 
   async function save() {
     error.textContent = "";
+    if (!form.activity_id) {
+      error.textContent = "請先選擇項目";
+      return;
+    }
     try {
       if (existing) await api("PUT", `/workouts/${existing.id}`, payload());
       else await api("POST", "/workouts", payload());
-      close();
-      state.viewWeek = weekStartOf(form.logged_on);
-      await refresh();
-      toast(existing ? "已更新" : "已新增");
+      await finish(existing ? "已更新" : "已新增", weekStartOf(form.logged_on));
     } catch (e) {
       error.textContent = e.message;
     }
@@ -576,37 +639,51 @@ function openWorkoutSheet(existing) {
     if (!confirm("確定要刪除這筆紀錄嗎？")) return;
     try {
       await api("DELETE", `/workouts/${existing.id}`);
-      close();
-      await refresh();
-      toast("已刪除");
+      await finish("已刪除", null);
     } catch (e) {
       error.textContent = e.message;
     }
   }
 
+  function pick(id) {
+    if (id !== form.activity_id) {
+      for (const k of ["minutes", "distance_km", "sets", "reps", "weight_kg"]) form[k] = null;
+    }
+    form.activity_id = id;
+    showPicker = false;
+    draw();
+  }
+
   function draw() {
-    fill(body,
-      ...dayPicker(),
-      el("label", { class: "field" },
-        el("span", { text: "項目" }),
-        activitySelect(form.activity_id, (id) => {
-          form.activity_id = id;
-          for (const k of ["minutes", "distance_km", "sets", "reps", "weight_kg"]) form[k] = null;
-          draw();
-        })),
-      metricFields(),
-      el("label", { class: "field" },
-        el("span", { text: "備註（選填）" }),
-        el("input", { type: "text", maxlength: "200", value: form.note || "", oninput: (e) => { form.note = e.target.value; } })),
-      preview,
+    const chosen = form.activity_id && !showPicker
+      ? el("div", { class: "chosen" },
+          icon(form.activity_id, 40),
+          el("span", { class: "chosen-name", text: state.activityById[form.activity_id].name }),
+          el("button", { type: "button", class: "link-btn", onclick: () => { showPicker = true; draw(); } }, "更換項目"))
+      : null;
+
+    fill(box,
+      el("div", { class: "form-title", text: existing ? "編輯紀錄" : "新增紀錄" }),
+      showPicker ? activityPicker(form.activity_id, pick) : chosen,
+      form.activity_id && !showPicker ? [
+        ...dayPicker(),
+        metricFields(),
+        el("label", { class: "field" },
+          el("span", { text: "備註（選填）" }),
+          el("input", { type: "text", maxlength: "200", value: form.note || "", oninput: (e) => { form.note = e.target.value; } })),
+        preview,
+      ] : null,
       error,
-      el("button", { class: "primary", onclick: save }, "儲存"),
-      existing ? el("button", { class: "danger-btn", onclick: remove }, "刪除這筆紀錄") : null,
+      el("div", { class: "row-buttons" },
+        el("button", { type: "button", onclick: closeWorkoutForm }, "取消"),
+        form.activity_id && !showPicker ? el("button", { type: "button", class: "save-btn", onclick: save }, "儲存") : null),
+      existing ? el("button", { type: "button", class: "danger-btn", onclick: remove }, "刪除這筆紀錄") : null,
     );
     updatePreview();
   }
 
   draw();
+  return box;
 }
 
 function effectiveText() {
