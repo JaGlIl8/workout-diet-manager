@@ -1,8 +1,8 @@
 import os
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 
-from db import get_conn
+from db import get_db
 
 
 def running_on_azure():
@@ -26,25 +26,21 @@ def read_identity(request: Request):
     return "dev", dev_id, os.environ.get("DEV_NAME", "開發者")
 
 
-def current_user(request: Request):
+def current_user(request: Request, conn=Depends(get_db)):
     provider, auth_id, name = read_identity(request)
-    conn = get_conn()
-    try:
-        cursor = conn.cursor()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, display_name, timezone FROM users WHERE auth_provider = ? AND auth_id = ?",
+        (provider, auth_id),
+    )
+    row = cursor.fetchone()
+    if row is None:
         cursor.execute(
-            "SELECT id, display_name, timezone FROM users WHERE auth_provider = ? AND auth_id = ?",
-            (provider, auth_id),
+            "INSERT INTO users (auth_provider, auth_id, display_name) "
+            "OUTPUT INSERTED.id, INSERTED.display_name, INSERTED.timezone "
+            "VALUES (?, ?, ?)",
+            (provider, auth_id, name),
         )
         row = cursor.fetchone()
-        if row is None:
-            cursor.execute(
-                "INSERT INTO users (auth_provider, auth_id, display_name) "
-                "OUTPUT INSERTED.id, INSERTED.display_name, INSERTED.timezone "
-                "VALUES (?, ?, ?)",
-                (provider, auth_id, name),
-            )
-            row = cursor.fetchone()
-            conn.commit()
-    finally:
-        conn.close()
+        conn.commit()
     return {"id": row[0], "display_name": row[1], "timezone": row[2], "provider": provider}

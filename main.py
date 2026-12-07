@@ -2,33 +2,50 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+import hashlib
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from auth import current_user
 from goals import router as goals_router
 from progress import router as progress_router
+from week import router as week_router
 from workouts import router as workouts_router
 
+BASE_DIR = Path(__file__).parent
+STATIC_DIR = BASE_DIR / "static"
+
 app = FastAPI()
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(week_router)
 app.include_router(workouts_router)
 app.include_router(goals_router)
 app.include_router(progress_router)
 
 
-@app.get("/")
+def file_version(name):
+    return hashlib.md5((STATIC_DIR / name).read_bytes()).hexdigest()[:8]
+
+
+@app.get("/", response_class=HTMLResponse)
 def home():
-    return FileResponse("index.html")
+    html = (BASE_DIR / "index.html").read_text(encoding="utf-8")
+    html = html.replace("__APP_JS_VERSION__", file_version("app.js"))
+    html = html.replace("__STYLE_CSS_VERSION__", file_version("style.css"))
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/manifest.json")
 def manifest():
-    return FileResponse("manifest.json", media_type="application/manifest+json")
+    return FileResponse(BASE_DIR / "manifest.json", media_type="application/manifest+json")
 
 
 @app.get("/icon.svg")
 def icon():
-    return FileResponse("icon.svg", media_type="image/svg+xml")
+    return FileResponse(BASE_DIR / "icon.svg", media_type="image/svg+xml")
 
 
 @app.get("/me")

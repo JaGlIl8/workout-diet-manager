@@ -1,13 +1,13 @@
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from auth import current_user
-from db import get_conn
+from common import resolve_week
+from db import get_db
 from goal_rules import UNITS
 from progress_rules import days_left, round_amount, summarize
-from weeks import require_week_start, today_local, week_start
 
 router = APIRouter(tags=["progress"])
 
@@ -34,26 +34,12 @@ ORDER BY g.id
 """
 
 
-@router.get("/progress")
-def week_progress(week: Optional[date] = None, user: dict = Depends(current_user)):
-    today = today_local(user["timezone"])
-    if week is None:
-        week = week_start(today)
-    try:
-        require_week_start(week)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+def progress_data(cursor, user, week, today):
     week_end = week + timedelta(days=6)
-
-    conn = get_conn()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(WEEKLY_TOTALS_SQL, (user["id"], week, week_end))
-        totals = {r[0]: {"name": r[1], "metric": r[2], "total": float(r[3] or 0)} for r in cursor.fetchall()}
-        cursor.execute(WEEK_GOALS_SQL, (user["id"], week, week))
-        goal_rows = cursor.fetchall()
-    finally:
-        conn.close()
+    cursor.execute(WEEKLY_TOTALS_SQL, (user["id"], week, week_end))
+    totals = {r[0]: {"name": r[1], "metric": r[2], "total": float(r[3] or 0)} for r in cursor.fetchall()}
+    cursor.execute(WEEK_GOALS_SQL, (user["id"], week, week))
+    goal_rows = cursor.fetchall()
 
     goals = []
     for goal_id, activity_id, name, metric, target in goal_rows:
@@ -88,3 +74,9 @@ def week_progress(week: Optional[date] = None, user: dict = Depends(current_user
         "goals": goals,
         "without_goal": without_goal,
     }
+
+
+@router.get("/progress")
+def week_progress(week: Optional[date] = None, user: dict = Depends(current_user), conn=Depends(get_db)):
+    week, today = resolve_week(week, user)
+    return progress_data(conn.cursor(), user, week, today)
