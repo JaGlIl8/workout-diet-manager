@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from auth import current_user
-from db import get_conn
+from common import resolve_week
+from db import get_db
 from goal_rules import UNITS, check_goal, plan_goal_change
-from weeks import goal_effective_week, require_week_start, today_local, week_start
+from weeks import goal_effective_week, today_local, week_start
 
 router = APIRouter(tags=["goals"])
 
@@ -109,88 +110,71 @@ def change_goal(cursor, user, goal_id, new_target: Optional[float], source):
     return {"status": "replaced", "id": new_id, "effective_week": str(effective)}
 
 
-@router.get("/goals")
-def list_goals(week: Optional[date] = None, user: dict = Depends(current_user)):
-    this_week = week_start(today_local(user["timezone"]))
-    if week is None:
-        week = this_week
-    try:
-        require_week_start(week)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+def goals_data(cursor, user, week, this_week):
+    cursor.execute(
+        f"SELECT {GOAL_COLUMNS} FROM goals g JOIN activities a ON a.id = g.activity_id "
+        "WHERE g.user_id = ? AND g.start_week <= ? AND (g.end_week IS NULL OR g.end_week > ?) "
+        "ORDER BY g.id",
+        (user["id"], week, week),
+    )
+    active = [goal_to_dict(r) for r in cursor.fetchall()]
+    cursor.execute(
+        f"SELECT {GOAL_COLUMNS} FROM goals g JOIN activities a ON a.id = g.activity_id "
+        "WHERE g.user_id = ? AND g.start_week > ? AND g.end_week IS NULL "
+        "ORDER BY g.start_week, g.id",
+        (user["id"], this_week),
+    )
+    upcoming = [goal_to_dict(r) for r in cursor.fetchall()]
+    return {
+        "week_start": str(week),
+        "goals": active,
+        "upcoming": upcoming,
+        "change_effective_week": str(effective_week_for(cursor, user)),
+    }
 
-    conn = get_conn()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            f"SELECT {GOAL_COLUMNS} FROM goals g JOIN activities a ON a.id = g.activity_id "
-            "WHERE g.user_id = ? AND g.start_week <= ? AND (g.end_week IS NULL OR g.end_week > ?) "
-            "ORDER BY g.id",
-            (user["id"], week, week),
-        )
-        active = [goal_to_dict(r) for r in cursor.fetchall()]
-        cursor.execute(
-            f"SELECT {GOAL_COLUMNS} FROM goals g JOIN activities a ON a.id = g.activity_id "
-            "WHERE g.user_id = ? AND g.start_week > ? AND g.end_week IS NULL "
-            "ORDER BY g.start_week, g.id",
-            (user["id"], this_week),
-        )
-        upcoming = [goal_to_dict(r) for r in cursor.fetchall()]
-    finally:
-        conn.close()
-    return {"week_start": str(week), "goals": active, "upcoming": upcoming}
+
+@router.get("/goals")
+def list_goals(week: Optional[date] = None, user: dict = Depends(current_user), conn=Depends(get_db)):
+    week, today = resolve_week(week, user)
+    return goals_data(conn.cursor(), user, week, week_start(today))
 
 
 @router.post("/goals")
-def add_goal(g: GoalIn, user: dict = Depends(current_user)):
-    conn = get_conn()
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT name_zh, goal_metric FROM activities WHERE id = ?", (g.activity_id,))
-        activity = cursor.fetchone()
-        if activity is None:
-            raise HTTPException(status_code=400, detail="找不到這個運動項目")
-        name, metric = activity
-        ensure_valid_target(metric, g.target_value)
+def add_goal(g: GoalIn, user: dict = Depends(current_user), conn=Depends(get_db)):
+    cursor = conn.cursor()
+    cursor.execute("SELECT name_zh, goal_metric FROM activities WHERE id = ?", (g.activity_id,))
+    activity = cursor.fetchone()
+    if activity is None:
+        raise HTTPException(status_code=400, detail="找不到這個運動項目")
+    name, metric = activity
+    ensure_valid_target(metric, g.target_value)
 
-        cursor.execute(
-            "SELECT id FROM goals WHERE user_id = ? AND activity_id = ? AND end_week IS NULL",
-            (user["id"], g.activity_id),
+    cursor.execute(
+        "SELECT id FROM goals WHERE user_id = ? AND activity_id = ? AND end_week IS NULL",
+        (user["id"], g.activity_id),
+    )
+    existing = cursor.fetchone()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{name}已經有目標了（id {existing[0]}），請修改原本的目標",
         )
-        existing = cursor.fetchone()
-        if existing is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{name}已經有目標了（id {existing[0]}），請修改原本的目標",
-            )
 
-        effective = effective_week_for(cursor, user)
-        new_id = insert_goal(cursor, user["id"], g.activity_id, metric, g.target_value, effective, "manual")
-        conn.commit()
-    finally:
-        conn.close()
+    effective = effective_week_for(cursor, user)
+    new_id = insert_goal(cursor, user["id"], g.activity_id, metric, g.target_value, effective, "manual")
+    conn.commit()
     return {"id": new_id, "metric": metric, "unit": UNITS[metric], "effective_week": str(effective)}
 
 
 @router.put("/goals/{goal_id}")
-def update_goal(goal_id: int, g: GoalUpdate, user: dict = Depends(current_user)):
-    conn = get_conn()
-    try:
-        cursor = conn.cursor()
-        result = change_goal(cursor, user, goal_id, g.target_value, "manual")
-        conn.commit()
-    finally:
-        conn.close()
+def update_goal(goal_id: int, g: GoalUpdate, user: dict = Depends(current_user), conn=Depends(get_db)):
+    result = change_goal(conn.cursor(), user, goal_id, g.target_value, "manual")
+    conn.commit()
     return result
 
 
 @router.delete("/goals/{goal_id}")
-def stop_goal(goal_id: int, user: dict = Depends(current_user)):
-    conn = get_conn()
-    try:
-        cursor = conn.cursor()
-        result = change_goal(cursor, user, goal_id, None, "manual")
-        conn.commit()
-    finally:
-        conn.close()
+def stop_goal(goal_id: int, user: dict = Depends(current_user), conn=Depends(get_db)):
+    result = change_goal(conn.cursor(), user, goal_id, None, "manual")
+    conn.commit()
     return result
