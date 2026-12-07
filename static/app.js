@@ -1,4 +1,25 @@
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+const ACTIVITY_STYLE = {
+  running: { char: "跑", color: "#1D9E75", ink: "#ffffff" },
+  walking: { char: "走", color: "#5DCAA5", ink: "#04342C" },
+  cycling: { char: "騎", color: "#378ADD", ink: "#ffffff" },
+  swimming: { char: "游", color: "#85B7EB", ink: "#042C53" },
+  weighted_squat: { char: "蹲", color: "#D85A30", ink: "#ffffff" },
+  weighted_lunge: { char: "弓", color: "#F0997B", ink: "#4A1B0C" },
+  deadlift: { char: "舉", color: "#BA7517", ink: "#ffffff" },
+  bench_press: { char: "推", color: "#EF9F27", ink: "#412402" },
+  squat: { char: "蹲", color: "#AFA9EC", ink: "#26215C" },
+  lunge: { char: "弓", color: "#ED93B1", ink: "#4B1528" },
+  push_up: { char: "伏", color: "#7F77DD", ink: "#ffffff" },
+  pull_up: { char: "引", color: "#D4537E", ink: "#ffffff" },
+  sit_up: { char: "仰", color: "#534AB7", ink: "#ffffff" },
+  jump_rope: { char: "跳", color: "#639922", ink: "#ffffff" },
+  plank: { char: "板", color: "#97C459", ink: "#173404" },
+};
+const FALLBACK_STYLE = { char: "運", color: "#888780", ink: "#ffffff" };
+const MAX_RINGS = 5;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
 const METRIC_GROUPS = [
   ["distance", "有氧（距離）"],
   ["volume", "負重訓練"],
@@ -17,6 +38,7 @@ const state = {
   progress: null,
   goals: null,
   dataWeek: null,
+  selectedWorkout: null,
   loading: false,
   loadError: null,
   tab: "workout",
@@ -142,12 +164,27 @@ function amountOf(metric, w) {
   return 0;
 }
 
-function describe(w) {
-  const parts = [w.activity_name];
+function styleOf(activityId) {
+  const activity = state.activityById[activityId];
+  return (activity && ACTIVITY_STYLE[activity.code]) || FALLBACK_STYLE;
+}
+
+function icon(activityId, size = 36) {
+  const st = styleOf(activityId);
+  return el("span", {
+    class: "ico",
+    style: `width:${size}px;height:${size}px;background:${st.color};color:${st.ink};font-size:${Math.round(size * 0.45)}px`,
+    "aria-hidden": "true",
+  }, st.char);
+}
+
+function detailOf(w) {
+  const parts = [];
   if (w.distance_km) parts.push(`${fmt(w.distance_km)} km`);
   if (w.weight_kg && w.sets && w.reps) parts.push(`${fmt(w.weight_kg)}kg × ${w.sets} × ${w.reps}`);
   else if (w.sets && w.reps) parts.push(`${w.sets} 組 × ${w.reps} 下`);
   if (w.minutes) parts.push(`${w.minutes} 分鐘`);
+  if (w.note) parts.push(w.note);
   return parts.join(" · ");
 }
 
@@ -172,6 +209,7 @@ async function refresh() {
   try {
     const data = await fetchWeek(state.viewWeek);
     if (seq !== loadSeq) return;
+    if (data.dataWeek !== state.dataWeek) state.selectedWorkout = null;
     Object.assign(state, data, { loading: false });
   } catch (e) {
     if (seq !== loadSeq) return;
@@ -210,7 +248,9 @@ function renderBody() {
   const content = state.tab === "workout"
     ? [renderProgress(), renderRecords()]
     : [renderFoodPlaceholder()];
-  return el("div", { class: state.loading ? "is-loading" : "" }, content);
+  const wrapper = el("div", { class: state.loading ? "is-loading" : "" }, content);
+  queueMicrotask(() => applySelection(false));
+  return wrapper;
 }
 
 function renderWeekBar() {
@@ -235,50 +275,132 @@ function renderTabs() {
   return el("div", { class: "tabs" }, tab("workout", "運動"), tab("food", "飲食"));
 }
 
+function svg(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function selectWorkout(id, scroll) {
+  state.selectedWorkout = state.selectedWorkout === id ? null : id;
+  applySelection(scroll);
+}
+
+function applySelection(scroll) {
+  const sel = state.selectedWorkout;
+  document.querySelectorAll("[data-workout]").forEach((node) => {
+    const match = Number(node.dataset.workout) === sel;
+    if (node.classList.contains("seg")) node.style.opacity = sel === null || match ? 1 : 0.22;
+    else node.classList.toggle("sel", match);
+    if (match && scroll && !node.classList.contains("seg")) node.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
+  const center = document.getElementById("ring-center");
+  if (!center) return;
+  const w = state.workouts.workouts.find((x) => x.id === sel);
+  if (w) {
+    const metric = metricOf(w.activity_id);
+    center.replaceChildren(
+      el("div", { class: "ring-big", text: `${fmt(amountOf(metric, w))}` }),
+      el("div", { class: "muted small", text: `${unitOf(metric)} · ${w.activity_name}` }));
+  } else {
+    const goals = state.progress.goals.slice(0, MAX_RINGS);
+    const achieved = goals.filter((g) => g.achieved).length;
+    center.replaceChildren(
+      el("div", { class: "ring-big", text: `${achieved}/${goals.length}` }),
+      el("div", { class: "muted small", text: "目標達成" }));
+  }
+}
+
+function renderRings(goals) {
+  const size = 220;
+  const c = size / 2;
+  const outer = 100;
+  const gap = 5;
+  const width = Math.min(18, (outer - 38) / goals.length - gap);
+  const root = svg("svg", { viewBox: `0 0 ${size} ${size}`, class: "rings", role: "img", "aria-label": "本週目標圓環" });
+
+  goals.forEach((g, i) => {
+    const r = outer - width / 2 - i * (width + gap);
+    const circumference = 2 * Math.PI * r;
+    root.append(svg("circle", { cx: c, cy: c, r, fill: "none", stroke: "var(--card-2)", "stroke-width": width }));
+
+    const records = state.workouts.workouts
+      .filter((w) => w.activity_id === g.activity_id)
+      .map((w) => ({ w, amount: amountOf(g.metric, w) }))
+      .filter((x) => x.amount > 0);
+    const segGap = records.length > 1 ? 2 : 0;
+    let start = 0;
+    for (const { w, amount } of records) {
+      const room = circumference - start;
+      if (room <= 1) break;
+      const length = Math.min((amount / g.target) * circumference, room);
+      const visible = Math.max(length - segGap, 1);
+      const seg = svg("circle", {
+        cx: c, cy: c, r, fill: "none",
+        stroke: styleOf(g.activity_id).color,
+        "stroke-width": width,
+        "stroke-dasharray": `${visible} ${circumference}`,
+        "stroke-dashoffset": -start,
+        transform: `rotate(-90 ${c} ${c})`,
+        class: "seg",
+        "data-workout": w.id,
+      });
+      seg.addEventListener("click", () => selectWorkout(w.id, true));
+      root.append(seg);
+      start += length;
+    }
+  });
+  return root;
+}
+
 function renderProgress() {
   const p = state.progress;
-  const card = el("section", { class: "card" },
-    el("div", { class: "section-head" },
-      el("h2", { text: "目標進度" }),
-      el("button", { class: "link-btn", onclick: openGoalsSheet }, "管理目標")));
-
-  if (p.all_achieved) card.append(el("div", { class: "banner", text: "這週的目標全部達成了 🎉" }));
+  const card = el("section", { class: "card" });
 
   if (p.goals.length === 0) {
-    card.append(el("p", { class: "muted", text: "這週沒有設定目標。" }));
+    card.append(
+      el("p", { class: "muted", text: "這週沒有設定目標。" }),
+      el("button", { onclick: openGoalsSheet }, "設定目標"));
+    return card;
   }
 
-  for (const g of p.goals) {
-    const status = g.achieved
-      ? el("div", { class: "small success", text: g.percent > 100 ? `已達成 · ${g.percent}%` : "已達成" })
-      : el("div", { class: "small muted", text: `還差 ${fmt(g.remaining)} ${g.unit}` });
-    card.append(el("div", { class: "goal" },
+  const ringGoals = p.goals.slice(0, MAX_RINGS);
+  const extraGoals = p.goals.slice(MAX_RINGS);
+
+  card.append(
+    el("div", { class: "rings-wrap" },
+      renderRings(ringGoals),
+      el("div", { id: "ring-center", class: "ring-center" })),
+    p.all_achieved ? el("div", { class: "banner", text: "這週的目標全部達成了 🎉" }) : null,
+    el("div", { class: "legend" },
+      ringGoals.map((g) => el("div", { class: "legend-row" },
+        icon(g.activity_id, 22),
+        el("span", { class: "legend-name", text: g.activity_name }),
+        el("span", { class: g.achieved ? "small success" : "small muted",
+          text: `${fmt(g.done)} / ${fmt(g.target)} ${g.unit} · ${g.percent}%` })))),
+    extraGoals.map((g) => el("div", { class: "goal" },
       el("div", { class: "goal-top" },
-        el("span", { text: g.activity_name }),
+        el("span", {}, icon(g.activity_id, 22), ` ${g.activity_name}`),
         el("span", { class: "muted small", text: `${fmt(g.done)} / ${fmt(g.target)} ${g.unit}` })),
       el("div", { class: "bar" },
-        el("div", { class: g.achieved ? "done" : "", style: `width: ${Math.min(g.percent, 100)}%` })),
-      status));
-  }
-
-  if (p.without_goal.length > 0) {
-    const text = p.without_goal.map((w) => `${w.activity_name} ${fmt(w.done)} ${w.unit}`).join("、");
-    card.append(el("p", { class: "muted small", text: `沒有目標的項目：${text}` }));
-  }
+        el("div", { style: `width:${Math.min(g.percent, 100)}%;background:${styleOf(g.activity_id).color}` })))),
+    el("div", { class: "row-buttons" },
+      canEditViewWeek() ? el("button", { onclick: () => openWorkoutSheet(null) }, "＋ 新增紀錄") : null,
+      el("button", { onclick: openGoalsSheet }, "管理目標")),
+  );
   return card;
 }
 
 function renderRecords() {
   const list = state.workouts.workouts;
   const card = el("section", { class: "card" },
-    el("div", { class: "section-head" }, el("h2", { text: "紀錄" })));
-
-  if (canEditViewWeek()) {
-    card.append(el("button", { class: "primary", style: "margin-bottom: 12px", onclick: () => openWorkoutSheet(null) }, "＋ 新增紀錄"));
-  }
+    el("div", { class: "section-head" }, el("h2", { text: "這週的紀錄" })));
 
   if (list.length === 0) {
     card.append(el("p", { class: "muted", text: "這週還沒有紀錄。" }));
+    if (canEditViewWeek() && state.progress.goals.length === 0) {
+      card.append(el("button", { onclick: () => openWorkoutSheet(null) }, "＋ 新增紀錄"));
+    }
     return card;
   }
 
@@ -287,10 +409,23 @@ function renderRecords() {
   for (const day of Object.keys(byDay).sort().reverse()) {
     card.append(el("div", { class: "day-title", text: `${shortDate(day)}（${weekdayOf(day)}）` }));
     for (const w of byDay[day]) {
-      card.append(el("div", { class: "record" },
-        el("span", { text: describe(w) }),
-        w.editable ? el("button", { onclick: () => openWorkoutSheet(w) }, "編輯") : null));
+      card.append(el("div", { class: "record", "data-workout": w.id, onclick: () => selectWorkout(w.id, false) },
+        icon(w.activity_id),
+        el("div", { class: "record-text" },
+          el("div", { text: w.activity_name }),
+          el("div", { class: "muted small", text: detailOf(w) })),
+        w.editable ? el("button", {
+          class: "edit-btn",
+          onclick: (e) => { e.stopPropagation(); openWorkoutSheet(w); },
+        }, "編輯") : null));
     }
+  }
+
+  const goalIds = new Set(state.progress.goals.map((g) => g.activity_id));
+  const others = state.progress.without_goal.filter((x) => !goalIds.has(x.activity_id));
+  if (others.length > 0) {
+    card.append(el("p", { class: "muted small", style: "margin-top:10px",
+      text: `沒有目標的項目：${others.map((x) => `${x.activity_name} ${fmt(x.done)} ${x.unit}`).join("、")}` }));
   }
   return card;
 }
