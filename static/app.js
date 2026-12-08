@@ -104,6 +104,10 @@ function appendAll(node, children) {
   }
 }
 
+function add(node, ...children) {
+  appendAll(node, children);
+}
+
 function fill(node, ...children) {
   node.replaceChildren();
   appendAll(node, children);
@@ -380,7 +384,7 @@ function renderProgress() {
   const card = el("section", { class: "card" });
 
   if (p.goals.length === 0) {
-    card.append(
+    add(card, 
       el("p", { class: "muted", text: "這週沒有設定目標。" }),
       actionButtons(),
       renderPanelSlot());
@@ -390,7 +394,7 @@ function renderProgress() {
   const ringGoals = p.goals.slice(0, MAX_RINGS);
   const extraGoals = p.goals.slice(MAX_RINGS);
 
-  card.append(
+  add(card, 
     el("div", { class: "rings-wrap" },
       renderRings(ringGoals),
       el("div", { id: "ring-center", class: "ring-center" })),
@@ -435,16 +439,16 @@ function renderRecords() {
     el("div", { class: "section-head" }, el("h2", { text: "這週的紀錄" })));
 
   if (list.length === 0) {
-    card.append(el("p", { class: "muted", text: "這週還沒有紀錄。" }));
+    add(card, el("p", { class: "muted", text: "這週還沒有紀錄。" }));
     return card;
   }
 
   const byDay = {};
   for (const w of list) (byDay[w.logged_on] ||= []).push(w);
   for (const day of Object.keys(byDay).sort().reverse()) {
-    card.append(el("div", { class: "day-title", text: `${shortDate(day)}（${weekdayOf(day)}）` }));
+    add(card, el("div", { class: "day-title", text: `${shortDate(day)}（${weekdayOf(day)}）` }));
     for (const w of byDay[day]) {
-      card.append(el("div", { class: "record", "data-workout": w.id, onclick: () => selectWorkout(w.id, false) },
+      add(card, el("div", { class: "record", "data-workout": w.id, onclick: () => selectWorkout(w.id, false) },
         icon(w.activity_id),
         el("div", { class: "record-text" },
           el("div", { text: w.activity_name }),
@@ -459,7 +463,7 @@ function renderRecords() {
   const goalIds = new Set(state.progress.goals.map((g) => g.activity_id));
   const others = state.progress.without_goal.filter((x) => !goalIds.has(x.activity_id));
   if (others.length > 0) {
-    card.append(el("p", { class: "muted small", style: "margin-top:10px",
+    add(card, el("p", { class: "muted small", style: "margin-top:10px",
       text: `沒有目標的項目：${others.map((x) => `${x.activity_name} ${fmt(x.done)} ${x.unit}`).join("、")}` }));
   }
   return card;
@@ -526,18 +530,18 @@ function renderFood() {
 
   const d = n.day;
   const t = d.day;
-  const row = (label, value, unit, extra) => el("div", { class: "nutrient-row" },
-    el("span", { text: label }),
+  const row = (label, value, unit, extra, ref = "1") => el("div", { class: "nutrient-row" },
+    el("span", {}, label, el("sup", { text: ref })),
     el("span", {}, el("strong", { text: fmt(value) }), ` ${unit}`, extra ? el("span", { class: "muted small", text: ` ${extra}` }) : null));
 
   return el("section", { class: "card" },
     el("div", { class: "section-head" },
       el("h2", { text: "今天的營養目標" }),
-      el("span", { class: d.source === "manual" ? "tag" : "tag muted", text: d.source === "manual" ? "手動設定" : "公式計算" })),
-    el("div", { class: "kcal-big" }, el("strong", { text: fmt(t.calories) }), " kcal"),
+      el("span", { class: d.source === "manual" ? "tag" : "tag muted", text: d.source === "manual" ? "自訂目標" : "公式計算" })),
+    el("div", { class: "kcal-big" }, el("strong", { text: fmt(t.calories) }), " kcal", el("sup", { text: d.source === "manual" ? "" : "1,3" })),
     d.exercise.kcal > 0 ? el("p", { class: "muted small",
       text: `含今天運動的 +${fmt(d.exercise.kcal)} kcal（${d.exercise.items.map((i) => `${i.activity_name} ${i.minutes} 分鐘`).join("、")}${d.exercise.estimated ? "，部分時間為估算" : ""}）` }) : null,
-    row("蛋白質", t.protein_g, "g"),
+    row("蛋白質", t.protein_g, "g", null, "2"),
     row("碳水化合物", t.carbs_g, "g"),
     row("脂肪", t.fat_g, "g"),
     row("膳食纖維", t.fiber_g, "g"),
@@ -545,20 +549,50 @@ function renderFood() {
     d.breakdown ? renderBreakdown(d.breakdown) : null,
     el("p", { class: "muted small", text: "飲食紀錄的功能在下一個部分完成。" }),
     foodButtons(),
-    renderPanelSlot());
+    renderPanelSlot(),
+    renderFootnotes(d.source === "manual"));
 }
 
 const OBJECTIVE_NOTE = { lose: "減重：再 −15%，但不低於安靜熱量消耗", maintain: "維持：不調整", gain: "增肌：再 +10%" };
+const SOURCES = [
+  {
+    mark: "1",
+    text: "國民健康署「國人膳食營養素參考攝取量」第八版：安靜熱量消耗（衛公式-2，p.38）、身體活動等級（p.40）、運動後過耗氧 EPEE（p.39）、碳水 50–65% 且至少 130 g、脂質 20–30%、膳食纖維 14 g/1000 kcal、鈉 2300 mg（總表 p.718–722）",
+    url: "https://www.hpa.gov.tw/Pages/ashx/GetFile.ashx?lang=c&type=1&sid=a67b0afc22034e1c91793ebe57e370f1",
+  },
+  {
+    mark: "2",
+    text: "International Society of Sports Nutrition Position Stand: protein and exercise（Jäger et al., 2017）：有運動習慣的健康成人每天 1.4–2.0 g/kg。有腎臟疾病者請先諮詢醫師。",
+    url: "https://doi.org/10.1186/s12970-017-0177-8",
+  },
+  {
+    mark: "3",
+    text: "減重 −15%、增肌 +10% 是本 app 的設定，不在上述參考資料中。",
+    url: null,
+  },
+];
 
 function renderBreakdown(b) {
-  const line = (text) => el("div", { text });
-  return el("div", { class: "breakdown muted small" },
-    line(`安靜熱量消耗 ${fmt(b.ree_per_kg)} kcal/kg × ${fmt(b.weight_kg)} kg = ${fmt(b.ree)} kcal（衛公式-2）`),
-    line(`× 身體活動等級 ${b.pal}（低）= ${fmt(b.maintenance)} kcal，運動另外依紀錄加上`),
-    line(OBJECTIVE_NOTE[b.objective] + (b.objective === "maintain" ? "" : "（這一步是 app 的設定，不在 DRIs 裡）")),
-    line(`蛋白質 ${b.protein_per_kg} g/kg、脂質 25%、碳水 ${b.carb_percent}%、膳食纖維 14 g/1000 kcal、鈉 2300 mg 以下`),
-    line(`體重 ${fmt(b.weight_kg)} kg（${b.weight_measured_on}）、${b.age} 歲`),
-    line("依據：國民健康署「國人膳食營養素參考攝取量」第八版"));
+  const line = (text, ref) => el("div", {}, text, ref ? el("sup", { text: ref }) : null);
+  return el("div", {},
+    el("div", { class: "breakdown muted small" },
+      line(`安靜熱量消耗 ${fmt(b.ree_per_kg)} kcal/kg × ${fmt(b.weight_kg)} kg = ${fmt(b.ree)} kcal`, "1"),
+      line(`× 身體活動等級 ${b.pal}（低）= ${fmt(b.maintenance)} kcal，運動依紀錄另外加上`, "1"),
+      line(OBJECTIVE_NOTE[b.objective], b.objective === "maintain" ? null : "3"),
+      line(`蛋白質 ${b.protein_per_kg} g/kg`, "2"),
+      line(`脂質 ${b.fat_percent}%、碳水 ${b.carb_percent}%、膳食纖維 14 g/1000 kcal、鈉 2300 mg 以下`, "1"),
+      line(`體重 ${fmt(b.weight_kg)} kg（${b.weight_measured_on}）、${b.age} 歲`)),
+    b.notes && b.notes.includes("carbs_below_amdr")
+      ? el("div", { class: "warning small", text: `因為蛋白質採用 ISSN 的標準，脂質已降到 20%，碳水仍低於 DRIs 建議的 50%（目前 ${b.carb_percent}%）。` })
+      : null);
+}
+
+function renderFootnotes(manual) {
+  return el("ol", { class: "footnotes" },
+    SOURCES.map((src) => el("li", { value: src.mark },
+      src.text,
+      src.url ? [" ", el("a", { href: src.url, target: "_blank", rel: "noopener noreferrer", text: "原文連結" })] : null)),
+    manual ? el("li", { class: "plain", text: "目前使用自訂目標，數值不是由上述公式計算。" }) : null);
 }
 
 function foodButtons() {
@@ -571,7 +605,7 @@ function foodButtons() {
   return el("div", { class: "row-buttons", style: "margin-top:12px" },
     button("profile", "個人資料"),
     button("weight", "記錄體重"),
-    state.nutrition.profile && !state.nutrition.day.missing ? button("manual", "手動目標") : null);
+    state.nutrition.profile && !state.nutrition.day.missing ? button("manual", "自訂目標") : null);
 }
 
 function buildProfileForm(first) {
@@ -670,7 +704,7 @@ function buildWeightPanel() {
 
   fill(box,
     el("div", { class: "form-title", text: "記錄體重" }),
-    el("p", { class: "muted small", text: "營養目標會在每週日用「那天以前最新的體重」重新計算。" }),
+    el("p", { class: "muted small", text: "營養目標每週以最新體重紀錄更新" }),
     el("div", { class: "grid-2" },
       el("label", { class: "field" },
         el("span", { text: "日期" }),
@@ -707,7 +741,7 @@ function buildManualTargetsForm() {
     error.textContent = "";
     try {
       await api("PUT", "/nutrition/targets", form);
-      await reloadNutrition("已改成手動目標");
+      await reloadNutrition("已套用自訂目標");
     } catch (e) {
       error.textContent = e.message;
     }
@@ -724,8 +758,8 @@ function buildManualTargetsForm() {
 
   const set = (key) => (v) => { form[key] = v ?? 0; updateCheck(); };
   fill(box,
-    el("div", { class: "form-title", text: "手動設定每日目標" }),
-    el("p", { class: "muted small", text: "例如營養師給你的數字。設定後從這週開始使用，運動日一樣會自動加上運動消耗。" }),
+    el("div", { class: "form-title", text: "自訂目標" }),
+    el("p", { class: "muted small", text: "自訂專業營養師提供的飲食目標。有運動的日子，熱量一樣會自動加上運動消耗。" }),
     el("div", { class: "grid-2" },
       numberField("熱量 kcal", form.calories, set("calories")),
       numberField("蛋白質 g", form.protein_g, set("protein_g")),
@@ -739,6 +773,16 @@ function buildManualTargetsForm() {
     d.source === "manual" ? el("button", { type: "button", class: "danger-btn", onclick: backToFormula }, "改回公式計算") : null);
   updateCheck();
   return box;
+}
+
+function numberField(label, value, oninput, { step = "1", inputmode = "numeric", placeholder = "" } = {}) {
+  return el("label", { class: "field" },
+    el("span", { text: label }),
+    el("input", {
+      type: "number", min: "0", step, inputmode, placeholder,
+      value: value ?? "",
+      oninput: (e) => oninput(e.target.value === "" ? null : Number(e.target.value)),
+    }));
 }
 
 const PANEL_MS = 300;
@@ -1032,7 +1076,7 @@ function goalList(showForm) {
     note ? el("div", { class: "small muted", text: note }) : null,
     g.end_week === null ? el("div", { class: "goal-actions" },
       el("button", { type: "button", class: "link-btn", onclick: () => showForm(g) }, "修改"),
-      el("button", { type: "button", class: "link-btn danger", onclick: () => stopGoal(g) }, "停止")) : null);
+      el("button", { type: "button", class: "link-btn danger", onclick: () => stopGoal(g) }, "刪除")) : null);
 
   const current = state.goals.goals.map((g) => row(g, g.end_week ? `${shortDate(g.end_week)} 那週起不再追蹤` : null));
   const upcoming = state.goals.upcoming.map((g) => row(g, `${shortDate(g.start_week)} 那週開始生效`));
@@ -1050,12 +1094,12 @@ function goalList(showForm) {
 }
 
 async function stopGoal(goal) {
-  if (!confirm(`確定要停止「${goal.activity_name}」的目標嗎？\n${effectiveText()}`)) return;
+  if (!confirm(`確定要刪除「${goal.activity_name}」的目標嗎？\n${effectiveText()}`)) return;
   try {
     const result = await api("DELETE", `/goals/${goal.id}`);
     if (state.panel) state.panel.view = "list";
     await refresh();
-    toast(result.status === "deleted" ? "已刪除目標" : `已停止，${shortDate(result.effective_week)} 那週起不再追蹤`);
+    toast(result.status === "deleted" ? "已刪除目標" : `已刪除，${shortDate(result.effective_week)} 那週起不再追蹤，之前的週仍保留紀錄`);
   } catch (e) {
     toast(e.message);
   }

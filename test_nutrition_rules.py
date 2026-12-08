@@ -18,6 +18,9 @@ class ReeTest(unittest.TestCase):
         self.assertAlmostEqual(ree("F", 25, 52, 159), 1105, delta=3)
 
 
+PROFILES = [("M", 25, 171, 64), ("F", 25, 159, 52), ("M", 45, 180, 90), ("F", 60, 153, 52)]
+
+
 class BaseTargetsTest(unittest.TestCase):
     def test_maintenance_close_to_dri_low_activity_male(self):
         t = base_targets("M", 25, 171, 64, "maintain")
@@ -27,20 +30,38 @@ class BaseTargetsTest(unittest.TestCase):
         t = base_targets("F", 25, 159, 52, "maintain")
         self.assertAlmostEqual(t["calories"], 1450, delta=20)
 
-    def test_protein_is_1_1_per_kg(self):
-        self.assertEqual(base_targets("M", 25, 171, 64, "maintain")["protein_g"], 70)
+    def test_protein_follows_issn_by_objective(self):
+        self.assertEqual(base_targets("M", 25, 171, 64, "maintain")["protein_g"], round(64 * 1.4))
+        self.assertEqual(base_targets("M", 25, 171, 64, "lose")["protein_g"], round(64 * 1.8))
+        self.assertEqual(base_targets("M", 25, 171, 64, "gain")["protein_g"], round(64 * 1.6))
 
-    def test_protein_is_1_2_per_kg_from_70(self):
-        self.assertEqual(base_targets("F", 72, 150, 50, "maintain")["protein_g"], 60)
+    def test_fat_stays_within_dri_range(self):
+        for args in PROFILES:
+            for objective in ("lose", "maintain", "gain"):
+                t = base_targets(*args, objective)
+                percent = t["fat_g"] * 9 / t["calories"] * 100
+                self.assertGreaterEqual(percent, 19.5, (args, objective))
+                self.assertLessEqual(percent, 30.5, (args, objective))
 
-    def test_carbs_within_amdr(self):
-        for args in [("M", 25, 171, 64), ("F", 25, 159, 52), ("M", 45, 180, 90), ("F", 60, 153, 52)]:
+    def test_carbs_within_amdr_or_flagged(self):
+        for args in PROFILES:
             for objective in ("lose", "maintain", "gain"):
                 t = base_targets(*args, objective)
                 percent = t["carbs_g"] * 4 / t["calories"] * 100
-                self.assertGreaterEqual(percent, 50, (args, objective))
-                self.assertLessEqual(percent, 65, (args, objective))
+                flagged = "carbs_below_amdr" in t["breakdown"]["notes"]
+                self.assertTrue(50 <= round(percent) <= 65 or flagged, (args, objective, percent))
                 self.assertGreaterEqual(t["carbs_g"], 130)
+
+    def test_lose_lowers_fat_before_carbs(self):
+        t = base_targets("M", 25, 171, 64, "lose")
+        self.assertLess(t["fat_g"] * 9 / t["calories"], 0.25)
+
+    def test_macros_add_up(self):
+        for args in PROFILES:
+            for objective in ("lose", "maintain", "gain"):
+                t = base_targets(*args, objective)
+                total = t["protein_g"] * 4 + t["fat_g"] * 9 + t["carbs_g"] * 4
+                self.assertLess(abs(total - t["calories"]), 15, (args, objective))
 
     def test_lose_never_below_ree(self):
         t = base_targets("F", 60, 150, 45, "lose")
@@ -69,10 +90,10 @@ class ExerciseTest(unittest.TestCase):
         self.assertEqual(workout_minutes("weighted_squat", None, None, 4), (8, True))
 
     def test_extra_goes_to_carbs(self):
-        base = {"calories": 2000, "protein_g": 70, "fat_g": 56, "carbs_g": 304, "fiber_g": 28, "sodium_mg": 2300}
+        base = {"calories": 2000, "protein_g": 90, "fat_g": 56, "carbs_g": 284, "fiber_g": 28, "sodium_mg": 2300}
         day = day_targets(base, 247)
         self.assertEqual(day["calories"], 2250)
-        self.assertEqual(day["carbs_g"], 304 + 62)
+        self.assertEqual(day["carbs_g"], 284 + 62)
 
 
 class ProfileCheckTest(unittest.TestCase):

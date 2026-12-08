@@ -141,7 +141,8 @@ button.save-btn { background: var(--button); color: var(--button-text); }
 
 button.toggle.active { background: var(--accent-bg); color: var(--accent); }
 .goal-name { display: inline-flex; align-items: center; gap: 8px; }
-.goal-actions { display: flex; gap: 16px; margin-top: 4px; }
+.goal-actions { display: flex; justify-content: flex-end; gap: 16px; margin-top: 4px; }
+button.link-btn.danger { color: var(--danger); }
 
 .nutrient-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .nutrient-row:last-of-type { border-bottom: none; }
@@ -150,3 +151,9 @@ button.toggle.active { background: var(--accent-bg); color: var(--accent); }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); }
 .tag.muted { background: var(--card-2); color: var(--muted); }
 .breakdown { margin-top: 10px; line-height: 1.7; }
+sup { font-size: 10px; color: var(--muted); margin-left: 1px; }
+.warning { background: rgba(230, 180, 90, 0.14); color: rgb(230, 190, 120); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+.footnotes { margin: 16px 0 0; padding: 12px 0 0 18px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); line-height: 1.6; }
+.footnotes li { margin-bottom: 6px; }
+.footnotes li.plain { list-style: none; margin-left: -18px; }
+.footnotes a { color: var(--accent); }

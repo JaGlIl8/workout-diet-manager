@@ -1,9 +1,9 @@
 PAL_BASE = 1.3
 OBJECTIVE_FACTOR = {"lose": 0.85, "maintain": 1.0, "gain": 1.10}
-PROTEIN_PER_KG_ADULT = 1.1
-PROTEIN_PER_KG_SENIOR = 1.2
-SENIOR_AGE = 70
+PROTEIN_PER_KG = {"lose": 1.8, "maintain": 1.4, "gain": 1.6}
 FAT_RATIO = 0.25
+FAT_RANGE = (0.20, 0.30)
+CARB_RANGE = (0.50, 0.65)
 CARB_MIN_G = 130
 FIBER_PER_1000_KCAL = 14
 SODIUM_LIMIT_MG = 2300
@@ -27,8 +27,17 @@ def round_to(value, step):
     return int(round(value / step) * step)
 
 
-def protein_per_kg(age):
-    return PROTEIN_PER_KG_SENIOR if age >= SENIOR_AGE else PROTEIN_PER_KG_ADULT
+def split_macros(calories, protein_g):
+    protein_kcal = protein_g * 4
+    fat_kcal = calories * FAT_RATIO
+    carb_share = (calories - protein_kcal - fat_kcal) / calories
+    if carb_share < CARB_RANGE[0]:
+        fat_kcal = max(calories * FAT_RANGE[0], calories - protein_kcal - calories * CARB_RANGE[0])
+    elif carb_share > CARB_RANGE[1]:
+        fat_kcal = min(calories * FAT_RANGE[1], calories - protein_kcal - calories * CARB_RANGE[1])
+    fat_g = round(fat_kcal / 9)
+    carbs_g = max(round((calories - protein_kcal - fat_g * 9) / 4), CARB_MIN_G)
+    return fat_g, carbs_g
 
 
 def base_targets(sex, age, height_cm, weight_kg, objective):
@@ -39,10 +48,14 @@ def base_targets(sex, age, height_cm, weight_kg, objective):
         calories = max(calories, resting)
     calories = round_to(calories, 10)
 
-    per_kg = protein_per_kg(age)
+    per_kg = PROTEIN_PER_KG[objective]
     protein = round(weight_kg * per_kg)
-    fat = round(calories * FAT_RATIO / 9)
-    carbs = max(round((calories - protein * 4 - fat * 9) / 4), CARB_MIN_G)
+    fat, carbs = split_macros(calories, protein)
+    carb_percent = round(carbs * 4 / calories * 100)
+    fat_percent = round(fat * 9 / calories * 100)
+    notes = []
+    if carb_percent < CARB_RANGE[0] * 100:
+        notes.append("carbs_below_amdr")
     return {
         "calories": calories,
         "protein_g": protein,
@@ -57,9 +70,11 @@ def base_targets(sex, age, height_cm, weight_kg, objective):
             "maintenance": round(maintenance),
             "objective": objective,
             "protein_per_kg": per_kg,
-            "carb_percent": round(carbs * 4 / calories * 100),
+            "fat_percent": fat_percent,
+            "carb_percent": carb_percent,
             "weight_kg": weight_kg,
             "age": age,
+            "notes": notes,
         },
     }
 
