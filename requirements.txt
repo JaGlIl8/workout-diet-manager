@@ -4,3 +4,4 @@ mssql-python
 python-dotenv
 openai
 tzdata
+azure-functions

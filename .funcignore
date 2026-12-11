@@ -1,0 +1,13 @@
+.git*
+.vscode
+.venv
+.env
+__pycache__
+local.settings.json
+static
+sql
+test_*.py
+index.html
+manifest.json
+icon.svg
+.deployment

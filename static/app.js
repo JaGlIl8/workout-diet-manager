@@ -40,6 +40,7 @@ const state = {
   dataWeek: null,
   selectedWorkout: null,
   panel: null,
+  nutrition: null,
   loading: false,
   loadError: null,
   tab: "workout",
@@ -101,6 +102,10 @@ function appendAll(node, children) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
+}
+
+function add(node, ...children) {
+  appendAll(node, children);
 }
 
 function fill(node, ...children) {
@@ -211,7 +216,7 @@ async function refresh() {
     const data = await fetchWeek(state.viewWeek);
     if (seq !== loadSeq) return;
     if (data.dataWeek !== state.dataWeek) state.selectedWorkout = null;
-    Object.assign(state, data, { loading: false });
+    Object.assign(state, data, { loading: false, nutrition: null });
   } catch (e) {
     if (seq !== loadSeq) return;
     state.loading = false;
@@ -226,15 +231,42 @@ function changeWeek(days) {
   refresh();
 }
 
-function render() {
+let shell = null;
+
+function buildShell() {
+  const tabButton = (key, label) => el("button", {
+    type: "button",
+    "data-tab": key,
+    onclick: () => switchTab(key),
+  }, label);
+  shell = {
+    week: el("div"),
+    tabs: el("div", { class: "tabs" }, tabButton("workout", "運動"), tabButton("food", "飲食")),
+    body: el("div"),
+  };
   fill(document.getElementById("app"),
     el("header", { class: "app-header" },
       el("h1", { text: "健身飲食紀錄" }),
       el("a", { href: "/.auth/logout", text: "登出" })),
-    renderWeekBar(),
-    renderTabs(),
-    renderBody(),
-  );
+    shell.week,
+    shell.tabs,
+    shell.body);
+}
+
+function switchTab(key) {
+  if (state.tab === key) return;
+  state.tab = key;
+  state.panel = null;
+  render();
+}
+
+function render() {
+  if (!shell) buildShell();
+  fill(shell.week, renderWeekBar());
+  shell.tabs.querySelectorAll("[data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === state.tab);
+  });
+  fill(shell.body, renderBody());
 }
 
 function renderBody() {
@@ -249,7 +281,7 @@ function renderBody() {
   }
   const content = state.tab === "workout"
     ? [renderProgress(), renderRecords()]
-    : [renderFoodPlaceholder()];
+    : [renderFood()];
   const wrapper = el("div", { class: state.loading ? "is-loading" : "" }, content);
   queueMicrotask(() => applySelection(false));
   return wrapper;
@@ -267,14 +299,6 @@ function renderWeekBar() {
       el("div", { class: "week-range", text: `${shortDate(state.viewWeek)} – ${shortDate(addDays(state.viewWeek, 6))}` }),
       el("div", { class: "muted small", text: sub })),
     el("button", { class: "icon-btn", "aria-label": "下一週", disabled: isThisWeek, onclick: () => changeWeek(7) }, "›"));
-}
-
-function renderTabs() {
-  const tab = (key, label) => el("button", {
-    class: state.tab === key ? "active" : "",
-    onclick: () => { state.tab = key; state.panel = null; render(); },
-  }, label);
-  return el("div", { class: "tabs" }, tab("workout", "運動"), tab("food", "飲食"));
 }
 
 function svg(tag, attrs = {}) {
@@ -360,7 +384,7 @@ function renderProgress() {
   const card = el("section", { class: "card" });
 
   if (p.goals.length === 0) {
-    card.append(
+    add(card, 
       el("p", { class: "muted", text: "這週沒有設定目標。" }),
       actionButtons(),
       renderPanelSlot());
@@ -370,7 +394,7 @@ function renderProgress() {
   const ringGoals = p.goals.slice(0, MAX_RINGS);
   const extraGoals = p.goals.slice(MAX_RINGS);
 
-  card.append(
+  add(card, 
     el("div", { class: "rings-wrap" },
       renderRings(ringGoals),
       el("div", { id: "ring-center", class: "ring-center" })),
@@ -415,16 +439,16 @@ function renderRecords() {
     el("div", { class: "section-head" }, el("h2", { text: "這週的紀錄" })));
 
   if (list.length === 0) {
-    card.append(el("p", { class: "muted", text: "這週還沒有紀錄。" }));
+    add(card, el("p", { class: "muted", text: "這週還沒有紀錄。" }));
     return card;
   }
 
   const byDay = {};
   for (const w of list) (byDay[w.logged_on] ||= []).push(w);
   for (const day of Object.keys(byDay).sort().reverse()) {
-    card.append(el("div", { class: "day-title", text: `${shortDate(day)}（${weekdayOf(day)}）` }));
+    add(card, el("div", { class: "day-title", text: `${shortDate(day)}（${weekdayOf(day)}）` }));
     for (const w of byDay[day]) {
-      card.append(el("div", { class: "record", "data-workout": w.id, onclick: () => selectWorkout(w.id, false) },
+      add(card, el("div", { class: "record", "data-workout": w.id, onclick: () => selectWorkout(w.id, false) },
         icon(w.activity_id),
         el("div", { class: "record-text" },
           el("div", { text: w.activity_name }),
@@ -439,16 +463,316 @@ function renderRecords() {
   const goalIds = new Set(state.progress.goals.map((g) => g.activity_id));
   const others = state.progress.without_goal.filter((x) => !goalIds.has(x.activity_id));
   if (others.length > 0) {
-    card.append(el("p", { class: "muted small", style: "margin-top:10px",
+    add(card, el("p", { class: "muted small", style: "margin-top:10px",
       text: `沒有目標的項目：${others.map((x) => `${x.activity_name} ${fmt(x.done)} ${x.unit}`).join("、")}` }));
   }
   return card;
 }
 
-function renderFoodPlaceholder() {
+let nutritionLoading = false;
+
+async function loadNutrition() {
+  if (nutritionLoading) return;
+  nutritionLoading = true;
+  try {
+    const [profile, day] = await Promise.all([api("GET", "/profile"), api("GET", "/nutrition/day")]);
+    state.nutrition = { profile, day };
+  } catch (e) {
+    state.nutrition = { error: e.message };
+  } finally {
+    nutritionLoading = false;
+  }
+  if (state.tab === "food") render();
+}
+
+async function reloadNutrition(message) {
+  closePanel();
+  await wait(PANEL_MS);
+  state.nutrition = null;
+  await loadNutrition();
+  if (message) toast(message);
+}
+
+const OBJECTIVES = [["lose", "減重"], ["maintain", "維持"], ["gain", "增肌"]];
+
+function segmentedChoice(options, value, onpick) {
+  return el("div", { class: "segmented" },
+    options.map(([key, label]) => el("button", {
+      type: "button",
+      class: key === value ? "active" : "",
+      onclick: () => onpick(key),
+    }, label)));
+}
+
+function renderFood() {
+  const n = state.nutrition;
+  if (!n) {
+    loadNutrition();
+    return el("section", { class: "card" }, el("p", { class: "muted", text: "讀取中…" }));
+  }
+  if (n.error) {
+    return el("section", { class: "card" },
+      el("p", { class: "danger", text: n.error }),
+      el("button", { onclick: () => { state.nutrition = null; render(); } }, "重試"));
+  }
+  if (!n.profile) {
+    return el("section", { class: "card" },
+      el("h2", { text: "先建立你的基本資料" }),
+      el("p", { class: "muted small", text: "用來計算每天的熱量和營養素目標，之後隨時可以修改。" }),
+      buildProfileForm(true));
+  }
+  if (n.day.missing === "weight") {
+    return el("section", { class: "card" },
+      el("p", { class: "muted", text: "還沒有體重紀錄，記錄一次就能計算營養目標。" }),
+      foodButtons(),
+      renderPanelSlot());
+  }
+
+  const d = n.day;
+  const t = d.day;
+  const row = (label, value, unit, extra, ref = "1") => el("div", { class: "nutrient-row" },
+    el("span", {}, label, el("sup", { text: ref })),
+    el("span", {}, el("strong", { text: fmt(value) }), ` ${unit}`, extra ? el("span", { class: "muted small", text: ` ${extra}` }) : null));
+
   return el("section", { class: "card" },
-    el("h2", { text: "飲食" }),
-    el("p", { class: "muted", text: "即將推出：拍照記錄飲食、營養目標、保健食品。" }));
+    el("div", { class: "section-head" },
+      el("h2", { text: "今天的營養目標" }),
+      el("span", { class: d.source === "manual" ? "tag" : "tag muted", text: d.source === "manual" ? "自訂目標" : "公式計算" })),
+    el("div", { class: "kcal-big" }, el("strong", { text: fmt(t.calories) }), " kcal", el("sup", { text: d.source === "manual" ? "" : "1,3" })),
+    d.exercise.kcal > 0 ? el("p", { class: "muted small",
+      text: `含今天運動的 +${fmt(d.exercise.kcal)} kcal（${d.exercise.items.map((i) => `${i.activity_name} ${i.minutes} 分鐘`).join("、")}${d.exercise.estimated ? "，部分時間為估算" : ""}）` }) : null,
+    row("蛋白質", t.protein_g, "g", null, "2"),
+    row("碳水化合物", t.carbs_g, "g"),
+    row("脂肪", t.fat_g, "g"),
+    row("膳食纖維", t.fiber_g, "g"),
+    row("鈉", t.sodium_mg, "mg", "以下"),
+    d.breakdown ? renderBreakdown(d.breakdown) : null,
+    el("p", { class: "muted small", text: "飲食紀錄的功能在下一個部分完成。" }),
+    foodButtons(),
+    renderPanelSlot(),
+    renderFootnotes(d.source === "manual"));
+}
+
+const OBJECTIVE_NOTE = { lose: "減重：再 −15%，但不低於安靜熱量消耗", maintain: "維持：不調整", gain: "增肌：再 +10%" };
+const SOURCES = [
+  {
+    mark: "1",
+    text: "國民健康署「國人膳食營養素參考攝取量」第八版：安靜熱量消耗（衛公式-2，p.38）、身體活動等級（p.40）、運動後過耗氧 EPEE（p.39）、碳水 50–65% 且至少 130 g、脂質 20–30%、膳食纖維 14 g/1000 kcal、鈉 2300 mg（總表 p.718–722）",
+    url: "https://www.hpa.gov.tw/Pages/ashx/GetFile.ashx?lang=c&type=1&sid=a67b0afc22034e1c91793ebe57e370f1",
+  },
+  {
+    mark: "2",
+    text: "International Society of Sports Nutrition Position Stand: protein and exercise（Jäger et al., 2017）：有運動習慣的健康成人每天 1.4–2.0 g/kg。有腎臟疾病者請先諮詢醫師。",
+    url: "https://doi.org/10.1186/s12970-017-0177-8",
+  },
+  {
+    mark: "3",
+    text: "減重 −15%、增肌 +10% 是本 app 的設定，不在上述參考資料中。",
+    url: null,
+  },
+];
+
+function renderBreakdown(b) {
+  const line = (text, ref) => el("div", {}, text, ref ? el("sup", { text: ref }) : null);
+  return el("div", {},
+    el("div", { class: "breakdown muted small" },
+      line(`安靜熱量消耗 ${fmt(b.ree_per_kg)} kcal/kg × ${fmt(b.weight_kg)} kg = ${fmt(b.ree)} kcal`, "1"),
+      line(`× 身體活動等級 ${b.pal}（低）= ${fmt(b.maintenance)} kcal，運動依紀錄另外加上`, "1"),
+      line(OBJECTIVE_NOTE[b.objective], b.objective === "maintain" ? null : "3"),
+      line(`蛋白質 ${b.protein_per_kg} g/kg`, "2"),
+      line(`脂質 ${b.fat_percent}%、碳水 ${b.carb_percent}%、膳食纖維 14 g/1000 kcal、鈉 2300 mg 以下`, "1"),
+      line(`體重 ${fmt(b.weight_kg)} kg（${b.weight_measured_on}）、${b.age} 歲`)),
+    b.notes && b.notes.includes("carbs_below_amdr")
+      ? el("div", { class: "warning small", text: `因為蛋白質採用 ISSN 的標準，脂質已降到 20%，碳水仍低於 DRIs 建議的 50%（目前 ${b.carb_percent}%）。` })
+      : null);
+}
+
+function renderFootnotes(manual) {
+  return el("ol", { class: "footnotes" },
+    SOURCES.map((src) => el("li", { value: src.mark },
+      src.text,
+      src.url ? [" ", el("a", { href: src.url, target: "_blank", rel: "noopener noreferrer", text: "原文連結" })] : null)),
+    manual ? el("li", { class: "plain", text: "目前使用自訂目標，數值不是由上述公式計算。" }) : null);
+}
+
+function foodButtons() {
+  const button = (kind, label) => el("button", {
+    type: "button",
+    "data-panel-btn": kind,
+    class: panelKey(state.panel) === kind ? "toggle active" : "toggle",
+    onclick: () => togglePanel(kind),
+  }, label);
+  return el("div", { class: "row-buttons", style: "margin-top:12px" },
+    button("profile", "個人資料"),
+    button("weight", "記錄體重"),
+    state.nutrition.profile && !state.nutrition.day.missing ? button("manual", "自訂目標") : null);
+}
+
+function buildProfileForm(first) {
+  const p = state.nutrition.profile || {};
+  const form = {
+    sex: p.sex || null,
+    birth_year: p.birth_year || null,
+    height_cm: p.height_cm || null,
+    objective: p.objective || "maintain",
+    weight_kg: null,
+  };
+  const box = el("div", { class: first ? "" : "form-box" });
+  const error = el("div", { class: "error" });
+
+  async function save() {
+    error.textContent = "";
+    if (!form.sex || !form.birth_year || !form.height_cm || (first && !form.weight_kg)) {
+      error.textContent = "請把每個欄位都填好";
+      return;
+    }
+    try {
+      await api("PUT", "/profile", form);
+      if (first) {
+        state.nutrition = null;
+        await loadNutrition();
+        toast("已建立，營養目標計算好了");
+      } else {
+        await reloadNutrition("已更新個人資料");
+      }
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  function draw() {
+    fill(box,
+      first ? null : el("div", { class: "form-title", text: "個人資料" }),
+      el("div", { class: "field-label", text: "性別（公式需要）" }),
+      segmentedChoice([["M", "男"], ["F", "女"]], form.sex, (v) => { form.sex = v; draw(); }),
+      el("div", { class: "grid-2" },
+        numberField("出生年（西元）", form.birth_year, (v) => { form.birth_year = v; }),
+        numberField("身高 cm", form.height_cm, (v) => { form.height_cm = v; }, { step: "0.1", inputmode: "decimal" })),
+      first ? numberField("目前體重 kg", form.weight_kg, (v) => { form.weight_kg = v; }, { step: "0.1", inputmode: "decimal" }) : null,
+      el("div", { class: "field-label", text: "目標" }),
+      segmentedChoice(OBJECTIVES, form.objective, (v) => { form.objective = v; draw(); }),
+      error,
+      el("div", { class: "row-buttons" },
+        first ? null : el("button", { type: "button", onclick: closePanel }, "取消"),
+        el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+    );
+  }
+
+  draw();
+  return box;
+}
+
+function buildWeightPanel() {
+  const box = el("div", { class: "form-box" });
+  const error = el("div", { class: "error" });
+  const listBox = el("div", {}, el("p", { class: "muted small", text: "讀取中…" }));
+  const form = { measured_on: state.today, weight_kg: null };
+
+  api("GET", "/weights").then((list) => {
+    fill(listBox,
+      list.length === 0 ? el("p", { class: "muted small", text: "還沒有紀錄。" }) : null,
+      list.slice(0, 5).map((w) => el("div", { class: "nutrient-row" },
+        el("span", { text: w.measured_on }),
+        el("span", {}, `${fmt(w.weight_kg)} kg`,
+          w.editable ? el("button", { type: "button", class: "link-btn danger", style: "margin-left:10px",
+            onclick: () => removeWeight(w) }, "刪除") : null))));
+  }).catch((e) => fill(listBox, el("p", { class: "danger small", text: e.message })));
+
+  async function removeWeight(w) {
+    if (!confirm(`刪除 ${w.measured_on} 的體重紀錄？`)) return;
+    try {
+      await api("DELETE", `/weights/${w.id}`);
+      await reloadNutrition("已刪除");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  async function save() {
+    error.textContent = "";
+    if (!(form.weight_kg > 0)) {
+      error.textContent = "請輸入體重";
+      return;
+    }
+    try {
+      await api("POST", "/weights", form);
+      await reloadNutrition("已記錄體重");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  fill(box,
+    el("div", { class: "form-title", text: "記錄體重" }),
+    el("p", { class: "muted small", text: "營養目標每週以最新體重紀錄更新" }),
+    el("div", { class: "grid-2" },
+      el("label", { class: "field" },
+        el("span", { text: "日期" }),
+        el("input", { type: "date", value: form.measured_on, min: editableFrom(), max: state.today,
+          oninput: (e) => { form.measured_on = e.target.value; } })),
+      numberField("體重 kg", form.weight_kg, (v) => { form.weight_kg = v; }, { step: "0.1", inputmode: "decimal" })),
+    error,
+    el("div", { class: "row-buttons" },
+      el("button", { type: "button", onclick: closePanel }, "取消"),
+      el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+    el("div", { class: "field-label", style: "margin-top:14px", text: "最近的紀錄" }),
+    listBox);
+  return box;
+}
+
+function buildManualTargetsForm() {
+  const d = state.nutrition.day;
+  const form = {
+    calories: d.base.calories,
+    protein_g: d.base.protein_g,
+    fat_g: d.base.fat_g,
+    carbs_g: d.base.carbs_g,
+  };
+  const box = el("div", { class: "form-box" });
+  const error = el("div", { class: "error" });
+  const check = el("div", { class: "hint" });
+
+  function updateCheck() {
+    const kcal = form.protein_g * 4 + form.fat_g * 9 + form.carbs_g * 4;
+    check.textContent = `三大營養素加起來約 ${fmt(kcal)} kcal（目標 ${fmt(form.calories)} kcal）`;
+  }
+
+  async function save() {
+    error.textContent = "";
+    try {
+      await api("PUT", "/nutrition/targets", form);
+      await reloadNutrition("已套用自訂目標");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  async function backToFormula() {
+    try {
+      await api("DELETE", "/nutrition/targets/manual");
+      await reloadNutrition("已改回公式計算");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  const set = (key) => (v) => { form[key] = v ?? 0; updateCheck(); };
+  fill(box,
+    el("div", { class: "form-title", text: "自訂目標" }),
+    el("p", { class: "muted small", text: "自訂專業營養師提供的飲食目標。有運動的日子，熱量一樣會自動加上運動消耗。" }),
+    el("div", { class: "grid-2" },
+      numberField("熱量 kcal", form.calories, set("calories")),
+      numberField("蛋白質 g", form.protein_g, set("protein_g")),
+      numberField("碳水 g", form.carbs_g, set("carbs_g")),
+      numberField("脂肪 g", form.fat_g, set("fat_g"))),
+    check,
+    error,
+    el("div", { class: "row-buttons" },
+      el("button", { type: "button", onclick: closePanel }, "取消"),
+      el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+    d.source === "manual" ? el("button", { type: "button", class: "danger-btn", onclick: backToFormula }, "改回公式計算") : null);
+  updateCheck();
+  return box;
 }
 
 function numberField(label, value, oninput, { step = "1", inputmode = "numeric", placeholder = "" } = {}) {
@@ -469,10 +793,18 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const PANEL_DEFAULTS = {
+  workout: () => ({ kind: "workout", existing: null, presetActivityId: null }),
+  goals: () => ({ kind: "goals", view: "list", editing: null }),
+  profile: () => ({ kind: "profile" }),
+  weight: () => ({ kind: "weight" }),
+  manual: () => ({ kind: "manual" }),
+};
+
 function panelKey(panel) {
   if (!panel) return null;
-  if (panel.kind === "goals") return "goals";
-  return panel.existing ? "edit" : "workout";
+  if (panel.kind === "workout") return panel.existing ? "edit" : "workout";
+  return panel.kind;
 }
 
 function updatePanelButtons() {
@@ -515,9 +847,7 @@ function togglePanel(kind) {
     closePanel();
     return;
   }
-  openPanel(kind === "goals"
-    ? { kind: "goals", view: "list", editing: null }
-    : { kind: "workout", existing: null, presetActivityId: null });
+  openPanel(PANEL_DEFAULTS[kind]());
 }
 
 function openWorkoutForm(existing, presetActivityId = null) {
@@ -529,9 +859,14 @@ function renderPanelSlot() {
     panelSlide = null;
     return null;
   }
-  const inner = state.panel.kind === "goals"
-    ? buildGoalsPanel()
-    : buildWorkoutForm(state.panel.existing, state.panel.presetActivityId);
+  const builders = {
+    workout: () => buildWorkoutForm(state.panel.existing, state.panel.presetActivityId),
+    goals: buildGoalsPanel,
+    profile: () => buildProfileForm(false),
+    weight: buildWeightPanel,
+    manual: buildManualTargetsForm,
+  };
+  const inner = builders[state.panel.kind]();
   panelSlide = el("div", { class: state.panel.opened ? "slide open" : "slide" },
     el("div", { class: "slide-inner" }, inner));
   return panelSlide;
@@ -741,7 +1076,7 @@ function goalList(showForm) {
     note ? el("div", { class: "small muted", text: note }) : null,
     g.end_week === null ? el("div", { class: "goal-actions" },
       el("button", { type: "button", class: "link-btn", onclick: () => showForm(g) }, "修改"),
-      el("button", { type: "button", class: "link-btn danger", onclick: () => stopGoal(g) }, "停止")) : null);
+      el("button", { type: "button", class: "link-btn danger", onclick: () => stopGoal(g) }, "刪除")) : null);
 
   const current = state.goals.goals.map((g) => row(g, g.end_week ? `${shortDate(g.end_week)} 那週起不再追蹤` : null));
   const upcoming = state.goals.upcoming.map((g) => row(g, `${shortDate(g.start_week)} 那週開始生效`));
@@ -759,12 +1094,12 @@ function goalList(showForm) {
 }
 
 async function stopGoal(goal) {
-  if (!confirm(`確定要停止「${goal.activity_name}」的目標嗎？\n${effectiveText()}`)) return;
+  if (!confirm(`確定要刪除「${goal.activity_name}」的目標嗎？\n${effectiveText()}`)) return;
   try {
     const result = await api("DELETE", `/goals/${goal.id}`);
     if (state.panel) state.panel.view = "list";
     await refresh();
-    toast(result.status === "deleted" ? "已刪除目標" : `已停止，${shortDate(result.effective_week)} 那週起不再追蹤`);
+    toast(result.status === "deleted" ? "已刪除目標" : `已刪除，${shortDate(result.effective_week)} 那週起不再追蹤，之前的週仍保留紀錄`);
   } catch (e) {
     toast(e.message);
   }
@@ -880,6 +1215,9 @@ function goalForm(existing, back) {
   return wrap;
 }
 
+window.addEventListener("error", (e) => toast(`程式錯誤：${e.message}`));
+window.addEventListener("unhandledrejection", (e) => toast(`程式錯誤：${e.reason && e.reason.message ? e.reason.message : e.reason}`));
+
 async function init() {
   try {
     const [me, activities] = await Promise.all([api("GET", "/me"), api("GET", "/activities")]);
@@ -889,6 +1227,7 @@ async function init() {
     Object.assign(state, await fetchWeek(null));
     render();
   } catch (e) {
+    shell = null;
     fill(document.getElementById("app"),
       el("p", { class: "danger", text: e.message }),
       el("button", { onclick: () => location.reload() }, "重新整理"));
