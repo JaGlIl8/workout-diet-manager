@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from auth import current_user
-from common import resolve_week, to_float
+from common import ensure_editable, resolve_week, to_float
 from db import get_db
 from goal_rules import UNITS
-from weeks import editable_range, is_editable, today_local
-from workout_rules import check_metrics
+from nutrition_rules import workout_minutes
+from weeks import editable_range, is_editable
+from workout_rules import check_day_minutes, check_metrics
 
 router = APIRouter(tags=["workouts"])
 
@@ -25,19 +26,28 @@ class WorkoutIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
-def ensure_editable(d, user):
-    today = today_local(user["timezone"])
-    if not is_editable(d, today):
-        earliest, latest = editable_range(today)
-        raise HTTPException(status_code=403, detail=f"只能修改 {earliest} 到 {latest} 的紀錄")
-
-
-def validate_workout(cursor, w: WorkoutIn):
-    cursor.execute("SELECT goal_metric FROM activities WHERE id = ?", (w.activity_id,))
+def validate_workout(cursor, user, w: WorkoutIn, workout_id=None):
+    cursor.execute("SELECT code, goal_metric FROM activities WHERE id = ?", (w.activity_id,))
     activity = cursor.fetchone()
     if activity is None:
         raise HTTPException(status_code=400, detail="找不到這個運動項目")
-    error = check_metrics(activity[0], w.minutes, w.distance_km, w.sets, w.reps, w.weight_kg)
+    code, goal_metric = activity
+    error = check_metrics(goal_metric, w.minutes, w.distance_km, w.sets, w.reps, w.weight_kg)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
+    cursor.execute(
+        "SELECT a.code, w.minutes, w.distance_km, w.sets "
+        "FROM workouts w JOIN activities a ON a.id = w.activity_id "
+        "WHERE w.user_id = ? AND w.logged_on = ? AND w.id <> ?",
+        (user["id"], w.logged_on, workout_id or 0),
+    )
+    total = sum(
+        workout_minutes(c, m, float(d) if d is not None else None, s)[0]
+        for c, m, d, s in cursor.fetchall()
+    )
+    total += workout_minutes(code, w.minutes, w.distance_km, w.sets)[0]
+    error = check_day_minutes(total)
     if error:
         raise HTTPException(status_code=400, detail=error)
 
@@ -111,7 +121,7 @@ def list_workouts(week: Optional[date] = None, user: dict = Depends(current_user
 def add_workout(w: WorkoutIn, user: dict = Depends(current_user), conn=Depends(get_db)):
     ensure_editable(w.logged_on, user)
     cursor = conn.cursor()
-    validate_workout(cursor, w)
+    validate_workout(cursor, user, w)
     cursor.execute(
         "INSERT INTO workouts (user_id, activity_id, logged_on, minutes, distance_km, sets, reps, weight_kg, note) "
         "OUTPUT INSERTED.id "
@@ -129,7 +139,7 @@ def update_workout(workout_id: int, w: WorkoutIn, user: dict = Depends(current_u
     old_date = load_own_workout_date(cursor, workout_id, user)
     ensure_editable(old_date, user)
     ensure_editable(w.logged_on, user)
-    validate_workout(cursor, w)
+    validate_workout(cursor, user, w, workout_id)
     cursor.execute(
         "UPDATE workouts SET activity_id = ?, logged_on = ?, minutes = ?, distance_km = ?, "
         "sets = ?, reps = ?, weight_kg = ?, note = ? "

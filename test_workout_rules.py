@@ -1,6 +1,6 @@
 import unittest
 
-from workout_rules import check_metrics, workout_amount
+from workout_rules import MINUTES_PER_DAY, check_day_minutes, check_metrics, workout_amount
 
 
 def check(metric, **kw):
@@ -75,3 +75,14 @@ class AmountTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DayMinutesTest(unittest.TestCase):
+    def test_full_day_is_ok(self):
+        self.assertIsNone(check_day_minutes(MINUTES_PER_DAY))
+
+    def test_over_a_day_is_rejected(self):
+        self.assertIn("2250", check_day_minutes(2250))
+
+    def test_fractional_minutes_just_over_is_rejected(self):
+        self.assertIsNotNone(check_day_minutes(MINUTES_PER_DAY + 0.5))

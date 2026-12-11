@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from auth import current_user
 from goals import router as goals_router
+from meals import router as meals_router
 from nutrition import router as nutrition_router
 from progress import router as progress_router
 from week import router as week_router
@@ -26,6 +27,7 @@ app.include_router(workouts_router)
 app.include_router(goals_router)
 app.include_router(progress_router)
 app.include_router(nutrition_router)
+app.include_router(meals_router)
 
 
 def file_version(name):
