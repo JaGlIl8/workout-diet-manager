@@ -157,3 +157,14 @@ sup { font-size: 10px; color: var(--muted); margin-left: 1px; }
 .footnotes li { margin-bottom: 6px; }
 .footnotes li.plain { list-style: none; margin-left: -18px; }
 .footnotes a { color: var(--accent); }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; margin: 0 6px 0 2px; }
+.over { color: rgb(230, 190, 120); }
+.food-extras { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: -6px 0 12px; }
+.meal-time { font-weight: 600; font-variant-numeric: tabular-nums; width: 48px; flex-shrink: 0; }
+.meal-item-form { border: 1px solid var(--border); border-radius: 10px; padding: 10px 10px 2px; margin-bottom: 10px; }
+.meal-item-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.meal-item-head .field-label { margin-bottom: 0; }
+.grid-4 label.field > span { font-size: 12px; white-space: nowrap; }
+button.more-btn { margin: -4px 0 8px; font-size: 13px; }
+button.add-item-btn { display: block; margin: 0 0 12px; }

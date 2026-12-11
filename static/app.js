@@ -41,6 +41,8 @@ const state = {
   selectedWorkout: null,
   panel: null,
   nutrition: null,
+  foodDay: null,
+  selectedMeal: null,
   loading: false,
   loadError: null,
   tab: "workout",
@@ -217,6 +219,11 @@ async function refresh() {
     if (seq !== loadSeq) return;
     if (data.dataWeek !== state.dataWeek) state.selectedWorkout = null;
     Object.assign(state, data, { loading: false, nutrition: null });
+    nutritionFor = null;
+    if (!state.foodDay || weekStartOf(state.foodDay) !== state.viewWeek) {
+      state.foodDay = defaultFoodDay();
+      state.selectedMeal = null;
+    }
   } catch (e) {
     if (seq !== loadSeq) return;
     state.loading = false;
@@ -283,7 +290,7 @@ function renderBody() {
     ? [renderProgress(), renderRecords()]
     : [renderFood()];
   const wrapper = el("div", { class: state.loading ? "is-loading" : "" }, content);
-  queueMicrotask(() => applySelection(false));
+  queueMicrotask(() => (state.tab === "food" ? applyMealSelection(false) : applySelection(false)));
   return wrapper;
 }
 
@@ -469,27 +476,47 @@ function renderRecords() {
   return card;
 }
 
-let nutritionLoading = false;
+let nutritionSeq = 0;
+let nutritionFor = null;
+
+function defaultFoodDay() {
+  return state.viewWeek === state.thisWeek ? state.today : addDays(state.viewWeek, 6);
+}
+
+function ensureNutrition() {
+  if (nutritionFor === state.foodDay) return;
+  loadNutrition();
+}
 
 async function loadNutrition() {
-  if (nutritionLoading) return;
-  nutritionLoading = true;
+  const seq = ++nutritionSeq;
+  const day = state.foodDay;
+  nutritionFor = day;
+  let result;
   try {
-    const [profile, day] = await Promise.all([api("GET", "/profile"), api("GET", "/nutrition/day")]);
-    state.nutrition = { profile, day };
+    const [profile, dayData, meals] = await Promise.all([
+      api("GET", "/profile"),
+      api("GET", `/nutrition/day?day=${day}`),
+      api("GET", `/meals?day=${day}`),
+    ]);
+    result = { profile, day: dayData, meals, forDay: day };
   } catch (e) {
-    state.nutrition = { error: e.message };
-  } finally {
-    nutritionLoading = false;
+    result = { error: e.message, forDay: day };
   }
+  if (seq !== nutritionSeq) return;
+  state.nutrition = result;
   if (state.tab === "food") render();
 }
 
 async function reloadNutrition(message) {
   closePanel();
   await wait(PANEL_MS);
-  state.nutrition = null;
-  await loadNutrition();
+  const loading = loadNutrition();
+  if (state.nutrition && !state.nutrition.error) {
+    state.nutrition = { ...state.nutrition, forDay: null };
+    render();
+  }
+  await loading;
   if (message) toast(message);
 }
 
@@ -506,14 +533,14 @@ function segmentedChoice(options, value, onpick) {
 
 function renderFood() {
   const n = state.nutrition;
-  if (!n) {
-    loadNutrition();
+  if (!n || (n.error && n.forDay !== state.foodDay)) {
+    ensureNutrition();
     return el("section", { class: "card" }, el("p", { class: "muted", text: "讀取中…" }));
   }
   if (n.error) {
     return el("section", { class: "card" },
       el("p", { class: "danger", text: n.error }),
-      el("button", { onclick: () => { state.nutrition = null; render(); } }, "重試"));
+      el("button", { onclick: () => { nutritionFor = null; state.nutrition = null; render(); } }, "重試"));
   }
   if (!n.profile) {
     return el("section", { class: "card" },
@@ -521,14 +548,216 @@ function renderFood() {
       el("p", { class: "muted small", text: "用來計算每天的熱量和營養素目標，之後隨時可以修改。" }),
       buildProfileForm(true));
   }
-  if (n.day.missing === "weight") {
+  const stale = n.forDay !== state.foodDay;
+  if (stale) ensureNutrition();
+  return el("div", { class: stale ? "is-loading" : "" },
+    renderIntakeCard(n),
+    renderMealList(n),
+    renderTargetsCard(n));
+}
+
+const FOOD_RINGS = [
+  { key: "calories", label: "熱量", unit: "kcal", color: "#EF9F27" },
+  { key: "protein_g", label: "蛋白質", unit: "g", color: "#D4537E" },
+  { key: "carbs_g", label: "碳水", unit: "g", color: "#378ADD" },
+  { key: "fat_g", label: "脂肪", unit: "g", color: "#5DCAA5" },
+];
+
+function dayLabel(day) {
+  return day === state.today ? "今天" : `${shortDate(day)}（${weekdayOf(day)}）`;
+}
+
+function pickFoodDay(day) {
+  if (day === state.foodDay) return;
+  closePanel();
+  state.selectedMeal = null;
+  state.foodDay = day;
+  render();
+}
+
+function foodDayPicker() {
+  return el("div", { class: "days" },
+    [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const day = addDays(state.viewWeek, i);
+      return el("button", {
+        type: "button",
+        class: day === state.foodDay ? "active" : "",
+        disabled: day > state.today,
+        onclick: () => pickFoodDay(day),
+      }, WEEKDAYS[i], el("small", { text: shortDate(day) }));
+    }));
+}
+
+function renderFoodRings(meals, target) {
+  const size = 220;
+  const c = size / 2;
+  const outer = 100;
+  const gap = 5;
+  const width = Math.min(18, (outer - 38) / FOOD_RINGS.length - gap);
+  const root = svg("svg", { viewBox: `0 0 ${size} ${size}`, class: "rings", role: "img", "aria-label": "這天的營養攝取圓環" });
+
+  FOOD_RINGS.forEach((ring, i) => {
+    const r = outer - width / 2 - i * (width + gap);
+    const circumference = 2 * Math.PI * r;
+    root.append(svg("circle", { cx: c, cy: c, r, fill: "none", stroke: "var(--card-2)", "stroke-width": width }));
+    const goal = target[ring.key];
+    if (!(goal > 0)) return;
+
+    const parts = meals
+      .map((m) => ({ id: m.id, value: m.totals[ring.key] || 0 }))
+      .filter((part) => part.value > 0);
+
+    const shares = new Map();
+    let room = 1;
+    for (const part of [...parts].sort((a, b) => b.id - a.id)) {
+      if (room < 0.001) break;
+      const share = Math.min(part.value / goal, room);
+      shares.set(part.id, share);
+      room -= share;
+    }
+    const segGap = shares.size > 1 ? 2 : 0;
+
+    const arc = (id, from, to) => {
+      const seg = svg("circle", {
+        cx: c, cy: c, r, fill: "none",
+        stroke: ring.color,
+        "stroke-width": width,
+        "stroke-dasharray": `${Math.max((to - from) * circumference - segGap, 1)} ${circumference}`,
+        "stroke-dashoffset": -from * circumference,
+        transform: `rotate(-90 ${c} ${c})`,
+        class: "seg",
+        "data-meal": id,
+      });
+      seg.addEventListener("click", () => selectMeal(id, true));
+      return seg;
+    };
+
+    let from = 0;
+    for (const part of parts) {
+      const share = shares.get(part.id);
+      if (!share) continue;
+      root.append(arc(part.id, from, from + share));
+      from += share;
+    }
+  });
+  return root;
+}
+
+function foodLegend(totals, target) {
+  return el("div", { class: "legend" },
+    FOOD_RINGS.map((ring) => {
+      const eaten = totals[ring.key];
+      const goal = target[ring.key];
+      const percent = goal > 0 ? Math.round((eaten / goal) * 100) : 0;
+      return el("div", { class: "legend-row" },
+        el("span", { class: "dot", style: `background:${ring.color}` }),
+        el("span", { class: "legend-name", text: ring.label }),
+        el("span", { class: percent > 100 ? "small over" : "small muted",
+          text: `${fmt(eaten)} / ${fmt(goal)} ${ring.unit} · ${percent}%` }));
+    }));
+}
+
+function foodExtras(totals, target) {
+  return el("div", { class: "food-extras small muted" },
+    el("span", { text: `糖 ${fmt(totals.sugar_g)} g` }),
+    el("span", { text: `膳食纖維 ${fmt(totals.fiber_g)} / ${fmt(target.fiber_g)} g` }),
+    el("span", { class: totals.sodium_mg > target.sodium_mg ? "danger" : "",
+      text: `鈉 ${fmt(totals.sodium_mg)} / ${fmt(target.sodium_mg)} mg` }));
+}
+
+function renderIntakeCard(n) {
+  const target = n.day.day;
+  const totals = n.meals.totals;
+  const card = el("section", { class: "card" }, foodDayPicker());
+  if (target) {
+    add(card,
+      el("div", { class: "rings-wrap" },
+        renderFoodRings(n.meals.meals, target),
+        el("div", { id: "food-center", class: "ring-center" })),
+      foodLegend(totals, target),
+      foodExtras(totals, target));
+  } else {
+    add(card,
+      el("p", { class: "small", text: `${dayLabel(n.forDay)}吃了 ${fmt(totals.calories)} kcal` }),
+      el("p", { class: "muted small", text: "記錄體重後，就能看到吃了目標的多少。" }));
+  }
+  if (n.meals.editable) {
+    add(card, el("div", { class: "row-buttons" },
+      el("button", {
+        type: "button",
+        "data-panel-btn": "meal",
+        class: panelKey(state.panel) === "meal" ? "toggle active" : "toggle",
+        onclick: () => togglePanel("meal"),
+      }, "＋ 新增飲食")));
+  }
+  add(card, renderPanelSlot(["meal"]));
+  return card;
+}
+
+function selectMeal(id, scroll) {
+  state.selectedMeal = state.selectedMeal === id ? null : id;
+  applyMealSelection(scroll);
+}
+
+function applyMealSelection(scroll) {
+  const sel = state.selectedMeal;
+  document.querySelectorAll("[data-meal]").forEach((node) => {
+    const match = Number(node.dataset.meal) === sel;
+    if (node.classList.contains("seg")) node.style.opacity = sel === null || match ? 1 : 0.22;
+    else node.classList.toggle("sel", match);
+    if (match && scroll && !node.classList.contains("seg")) node.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
+  const center = document.getElementById("food-center");
+  const n = state.nutrition;
+  if (!center || !n || !n.meals || !n.day.day) return;
+  const meal = n.meals.meals.find((m) => m.id === sel);
+  if (meal) {
+    center.replaceChildren(
+      el("div", { class: "ring-big", text: fmt(meal.totals.calories) }),
+      el("div", { class: "muted small", text: `kcal · ${meal.eaten_at} 這一餐` }));
+  } else {
+    center.replaceChildren(
+      el("div", { class: "ring-big", text: fmt(n.meals.totals.calories) }),
+      el("div", { class: "muted small", text: `/ ${fmt(n.day.day.calories)} kcal` }));
+  }
+}
+
+function renderMealList(n) {
+  const meals = n.meals.meals;
+  const card = el("section", { class: "card" },
+    el("div", { class: "section-head" }, el("h2", { text: `${dayLabel(n.forDay)}吃了什麼` })));
+  if (meals.length === 0) {
+    add(card, el("p", { class: "muted", text: "還沒有紀錄。" }));
+    return card;
+  }
+  for (const m of meals) {
+    add(card, el("div", { class: "record", "data-meal": m.id, onclick: () => selectMeal(m.id, false) },
+      el("div", { class: "meal-time", text: m.eaten_at || "—" }),
+      el("div", { class: "record-text" },
+        el("div", {},
+          el("strong", { text: `${fmt(m.totals.calories)} kcal` }),
+          el("span", { class: "muted small",
+            text: ` · 蛋白質 ${fmt(m.totals.protein_g)} · 碳水 ${fmt(m.totals.carbs_g)} · 脂肪 ${fmt(m.totals.fat_g)} g` })),
+        el("div", { class: "muted small",
+          text: m.items.map((i) => (i.portion_desc ? `${i.food_name} ${i.portion_desc}` : i.food_name)).join("、") })),
+      n.meals.editable ? el("button", {
+        class: "edit-btn",
+        onclick: (e) => { e.stopPropagation(); openPanel({ kind: "meal", existing: m }); },
+      }, "編輯") : null));
+  }
+  return card;
+}
+
+function renderTargetsCard(n) {
+  const d = n.day;
+  const targetSlot = () => renderPanelSlot(["profile", "weight", "manual"]);
+  if (d.missing === "weight") {
     return el("section", { class: "card" },
       el("p", { class: "muted", text: "還沒有體重紀錄，記錄一次就能計算營養目標。" }),
       foodButtons(),
-      renderPanelSlot());
+      targetSlot());
   }
 
-  const d = n.day;
   const t = d.day;
   const row = (label, value, unit, extra, ref = "1") => el("div", { class: "nutrient-row" },
     el("span", {}, label, el("sup", { text: ref })),
@@ -536,21 +765,192 @@ function renderFood() {
 
   return el("section", { class: "card" },
     el("div", { class: "section-head" },
-      el("h2", { text: "今天的營養目標" }),
+      el("h2", { text: `${dayLabel(n.forDay)}的營養目標` }),
       el("span", { class: d.source === "manual" ? "tag" : "tag muted", text: d.source === "manual" ? "自訂目標" : "公式計算" })),
     el("div", { class: "kcal-big" }, el("strong", { text: fmt(t.calories) }), " kcal", el("sup", { text: d.source === "manual" ? "" : "1,3" })),
     d.exercise.kcal > 0 ? el("p", { class: "muted small",
-      text: `含今天運動的 +${fmt(d.exercise.kcal)} kcal（${d.exercise.items.map((i) => `${i.activity_name} ${i.minutes} 分鐘`).join("、")}${d.exercise.estimated ? "，部分時間為估算" : ""}）` }) : null,
+      text: `含這天運動的 +${fmt(d.exercise.kcal)} kcal（${d.exercise.items.map((i) => `${i.activity_name} ${i.minutes} 分鐘`).join("、")}${d.exercise.estimated ? "，部分時間為估算" : ""}）` }) : null,
     row("蛋白質", t.protein_g, "g", null, "2"),
     row("碳水化合物", t.carbs_g, "g"),
     row("脂肪", t.fat_g, "g"),
     row("膳食纖維", t.fiber_g, "g"),
     row("鈉", t.sodium_mg, "mg", "以下"),
     d.breakdown ? renderBreakdown(d.breakdown) : null,
-    el("p", { class: "muted small", text: "飲食紀錄的功能在下一個部分完成。" }),
     foodButtons(),
-    renderPanelSlot(),
+    targetSlot(),
     renderFootnotes(d.source === "manual"));
+}
+
+const MEAL_MAIN_FIELDS = [["protein_g", "蛋白質 g"], ["fat_g", "脂肪 g"], ["carbs_g", "碳水 g"], ["sugar_g", "糖 g"]];
+const MEAL_MORE_FIELDS = [["fiber_g", "纖維 g", "0.1", "decimal"], ["sodium_mg", "鈉 mg", "1", "numeric"]];
+const MAX_MEAL_ITEMS = 20;
+
+function nowHHMM() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function macroKcal(item) {
+  if (item.protein_g === null && item.fat_g === null && item.carbs_g === null) return null;
+  return Math.round((item.protein_g || 0) * 4 + (item.fat_g || 0) * 9 + (item.carbs_g || 0) * 4);
+}
+
+function itemKcal(item) {
+  return item.calories !== null ? item.calories : macroKcal(item);
+}
+
+function blankMealItem() {
+  return {
+    food_name: "", portion_desc: "", calories: null,
+    protein_g: null, fat_g: null, carbs_g: null, sugar_g: null, fiber_g: null, sodium_mg: null,
+    more: false,
+  };
+}
+
+function buildMealForm(existing) {
+  const n = state.nutrition;
+  const day = n.forDay;
+  const form = {
+    eaten_at: existing ? existing.eaten_at : (day === state.today ? nowHHMM() : "12:00"),
+    items: existing
+      ? existing.items.map((i) => ({
+          ...i,
+          portion_desc: i.portion_desc || "",
+          more: Boolean(i.portion_desc || i.fiber_g !== null || i.sodium_mg !== null),
+        }))
+      : [blankMealItem()],
+  };
+  const box = el("div", { class: "form-box" });
+  const preview = el("div", { class: "hint" });
+  const error = el("div", { class: "error" });
+
+  function updatePreview() {
+    const kcal = form.items.reduce((sum, i) => sum + (itemKcal(i) || 0), 0);
+    let text = `這一餐 ${fmt(kcal)} kcal`;
+    const target = n.day.day;
+    if (target) {
+      const after = n.meals.totals.calories - (existing ? existing.totals.calories : 0) + kcal;
+      text += `，儲存後${dayLabel(day)}共 ${fmt(after)} / ${fmt(target.calories)} kcal（${Math.round((after / target.calories) * 100)}%）`;
+    }
+    preview.textContent = text;
+  }
+
+  function textField(label, value, maxlength, placeholder, oninput) {
+    return el("label", { class: "field" },
+      el("span", { text: label }),
+      el("input", { type: "text", maxlength, placeholder, value, oninput: (e) => oninput(e.target.value) }));
+  }
+
+  function itemEditor(item, index) {
+    let kcalInput = null;
+    const updateKcalHint = () => {
+      const kcal = macroKcal(item);
+      kcalInput.placeholder = kcal === null ? "自動計算" : `約 ${kcal}`;
+    };
+    const set = (key) => (v) => { item[key] = v; updateKcalHint(); updatePreview(); };
+    const kcalField = numberField("熱量 kcal", item.calories, set("calories"));
+    kcalInput = kcalField.querySelector("input");
+    updateKcalHint();
+    return el("div", { class: "meal-item-form" },
+      el("div", { class: "meal-item-head" },
+        el("span", { class: "field-label", text: `第 ${index + 1} 項` }),
+        form.items.length > 1 ? el("button", {
+          type: "button",
+          class: "link-btn danger",
+          onclick: () => { form.items.splice(index, 1); draw(); },
+        }, "移除") : null),
+      el("div", { class: "grid-2" },
+        textField("名稱", item.food_name, "100", "例如：雞腿便當", (v) => { item.food_name = v; }),
+        kcalField),
+      el("div", { class: "grid-4" },
+        MEAL_MAIN_FIELDS.map(([key, label]) => numberField(label, item[key], set(key), { step: "0.1", inputmode: "decimal" }))),
+      item.more
+        ? el("div", { class: "grid-3" },
+            textField("份量", item.portion_desc, "50", "例如：1 杯", (v) => { item.portion_desc = v; }),
+            MEAL_MORE_FIELDS.map(([key, label, step, inputmode]) => numberField(label, item[key], set(key), { step, inputmode })))
+        : el("button", {
+            type: "button",
+            class: "link-btn more-btn",
+            onclick: () => { item.more = true; draw(); },
+          }, "＋ 份量、纖維、鈉"));
+  }
+
+  function payload() {
+    return {
+      eaten_on: day,
+      eaten_at: form.eaten_at,
+      items: form.items.map((i) => ({
+        food_name: i.food_name.trim(),
+        portion_desc: i.portion_desc.trim() || null,
+        calories: i.calories,
+        protein_g: i.protein_g,
+        fat_g: i.fat_g,
+        carbs_g: i.carbs_g,
+        sugar_g: i.sugar_g,
+        fiber_g: i.fiber_g,
+        sodium_mg: i.sodium_mg,
+      })),
+    };
+  }
+
+  async function save() {
+    error.textContent = "";
+    if (!form.eaten_at) {
+      error.textContent = "請填時間";
+      return;
+    }
+    if (form.items.some((i) => !i.food_name.trim())) {
+      error.textContent = "每一項都要填名稱";
+      return;
+    }
+    if (form.items.some((i) => itemKcal(i) === null)) {
+      error.textContent = "每一項都要填熱量，或至少填蛋白質、脂肪、碳水其中一項";
+      return;
+    }
+    try {
+      if (existing) await api("PUT", `/meals/${existing.id}`, payload());
+      else await api("POST", "/meals", payload());
+      await reloadNutrition(existing ? "已更新" : "已新增");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  async function remove() {
+    if (!confirm("確定要刪除這一餐嗎？")) return;
+    try {
+      await api("DELETE", `/meals/${existing.id}`);
+      state.selectedMeal = null;
+      await reloadNutrition("已刪除");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  }
+
+  function draw() {
+    fill(box,
+      el("div", { class: "form-title", text: existing ? "編輯這一餐" : "新增飲食" }),
+      el("p", { class: "muted small", text: `${shortDate(day)}（${weekdayOf(day)}）` }),
+      el("label", { class: "field" },
+        el("span", { text: "時間" }),
+        el("input", { type: "time", value: form.eaten_at, oninput: (e) => { form.eaten_at = e.target.value; } })),
+      form.items.map(itemEditor),
+      form.items.length < MAX_MEAL_ITEMS ? el("button", {
+        type: "button",
+        class: "link-btn add-item-btn",
+        onclick: () => { form.items.push(blankMealItem()); draw(); },
+      }, "＋ 再加一項") : null,
+      preview,
+      error,
+      el("div", { class: "row-buttons" },
+        el("button", { type: "button", onclick: closePanel }, "取消"),
+        el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+      existing ? el("button", { type: "button", class: "danger-btn", onclick: remove }, "刪除這一餐") : null);
+    updatePreview();
+  }
+
+  draw();
+  return box;
 }
 
 const OBJECTIVE_NOTE = { lose: "減重：再 −15%，但不低於安靜熱量消耗", maintain: "維持：不調整", gain: "增肌：再 +10%" };
@@ -799,11 +1199,13 @@ const PANEL_DEFAULTS = {
   profile: () => ({ kind: "profile" }),
   weight: () => ({ kind: "weight" }),
   manual: () => ({ kind: "manual" }),
+  meal: () => ({ kind: "meal", existing: null }),
 };
 
 function panelKey(panel) {
   if (!panel) return null;
   if (panel.kind === "workout") return panel.existing ? "edit" : "workout";
+  if (panel.kind === "meal") return panel.existing ? "meal-edit" : "meal";
   return panel.kind;
 }
 
@@ -854,17 +1256,19 @@ function openWorkoutForm(existing, presetActivityId = null) {
   openPanel({ kind: "workout", existing, presetActivityId });
 }
 
-function renderPanelSlot() {
+function renderPanelSlot(kinds = null) {
   if (!state.panel) {
     panelSlide = null;
     return null;
   }
+  if (kinds && !kinds.includes(state.panel.kind)) return null;
   const builders = {
     workout: () => buildWorkoutForm(state.panel.existing, state.panel.presetActivityId),
     goals: buildGoalsPanel,
     profile: () => buildProfileForm(false),
     weight: buildWeightPanel,
     manual: buildManualTargetsForm,
+    meal: () => buildMealForm(state.panel.existing),
   };
   const inner = builders[state.panel.kind]();
   panelSlide = el("div", { class: state.panel.opened ? "slide open" : "slide" },
@@ -1225,6 +1629,7 @@ async function init() {
     state.activities = activities;
     state.activityById = Object.fromEntries(activities.map((a) => [a.id, a]));
     Object.assign(state, await fetchWeek(null));
+    state.foodDay = defaultFoodDay();
     render();
   } catch (e) {
     shell = null;

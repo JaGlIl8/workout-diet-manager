@@ -1,0 +1,82 @@
+from meal_rules import INTEGER_FIELDS, NUTRIENT_FIELDS, sum_nutrients
+
+ITEM_COLUMNS = ("food_name", "portion_desc", *NUTRIENT_FIELDS)
+
+
+def number(field, value):
+    if value is None:
+        return None
+    return int(value) if field in INTEGER_FIELDS else float(value)
+
+
+def meals_for_day(cursor, user_id, day):
+    cursor.execute(
+        "SELECT id, eaten_at, source FROM meals WHERE user_id = ? AND eaten_on = ? ORDER BY eaten_at, id",
+        (user_id, day),
+    )
+    meals = [
+        {
+            "id": r[0],
+            "eaten_at": r[1].strftime("%H:%M") if r[1] is not None else None,
+            "source": r[2],
+            "items": [],
+        }
+        for r in cursor.fetchall()
+    ]
+    if not meals:
+        return []
+
+    cursor.execute(
+        "SELECT i.meal_id, i.id, " + ", ".join(f"i.{c}" for c in ITEM_COLUMNS) + " "
+        "FROM meal_items i JOIN meals m ON m.id = i.meal_id "
+        "WHERE m.user_id = ? AND m.eaten_on = ? ORDER BY i.id",
+        (user_id, day),
+    )
+    by_id = {m["id"]: m for m in meals}
+    for r in cursor.fetchall():
+        item = {"id": r[1], "food_name": r[2], "portion_desc": r[3]}
+        for field, value in zip(NUTRIENT_FIELDS, r[4:], strict=True):
+            item[field] = number(field, value)
+        by_id[r[0]]["items"].append(item)
+
+    for m in meals:
+        m["totals"] = sum_nutrients(m["items"])
+    return meals
+
+
+def meal_date(cursor, user_id, meal_id):
+    cursor.execute("SELECT eaten_on FROM meals WHERE id = ? AND user_id = ?", (meal_id, user_id))
+    row = cursor.fetchone()
+    return row[0] if row is not None else None
+
+
+def insert_items(cursor, meal_id, items):
+    sql = (
+        "INSERT INTO meal_items (meal_id, " + ", ".join(ITEM_COLUMNS) + ") "
+        "VALUES (?, " + ", ".join("?" for _ in ITEM_COLUMNS) + ")"
+    )
+    for item in items:
+        cursor.execute(sql, (meal_id, *[item.get(c) for c in ITEM_COLUMNS]))
+
+
+def insert_meal(cursor, user_id, eaten_on, eaten_at, items):
+    cursor.execute(
+        "INSERT INTO meals (user_id, eaten_on, eaten_at, source) OUTPUT INSERTED.id VALUES (?, ?, ?, 'manual')",
+        (user_id, eaten_on, eaten_at),
+    )
+    meal_id = cursor.fetchone()[0]
+    insert_items(cursor, meal_id, items)
+    return meal_id
+
+
+def replace_meal(cursor, user_id, meal_id, eaten_on, eaten_at, items):
+    cursor.execute(
+        "UPDATE meals SET eaten_on = ?, eaten_at = ? WHERE id = ? AND user_id = ?",
+        (eaten_on, eaten_at, meal_id, user_id),
+    )
+    cursor.execute("DELETE FROM meal_items WHERE meal_id = ?", (meal_id,))
+    insert_items(cursor, meal_id, items)
+
+
+def delete_meal(cursor, user_id, meal_id):
+    cursor.execute("DELETE FROM meals WHERE id = ? AND user_id = ?", (meal_id, user_id))

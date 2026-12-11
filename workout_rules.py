@@ -1,3 +1,6 @@
+MINUTES_PER_DAY = 1440
+
+
 def check_metrics(goal_metric, minutes, distance_km, sets, reps, weight_kg):
     has_sets = sets is not None or reps is not None
 
@@ -43,3 +46,9 @@ def workout_amount(goal_metric, minutes, distance_km, sets, reps, weight_kg):
     if goal_metric == "volume":
         return (weight_kg or 0) * (sets or 0) * (reps or 0)
     return 0
+
+
+def check_day_minutes(total_minutes):
+    if total_minutes > MINUTES_PER_DAY:
+        return f"這天的運動加起來約 {round(total_minutes)} 分鐘，超過 24 小時了。沒填時間的項目會用距離或組數估算，請檢查時間或距離"
+    return None
