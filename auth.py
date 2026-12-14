@@ -43,4 +43,8 @@ def current_user(request: Request, conn=Depends(get_db)):
         )
         row = cursor.fetchone()
         conn.commit()
+    elif name and name != row[1]:
+        cursor.execute("UPDATE users SET display_name = ? WHERE id = ?", (name, row[0]))
+        conn.commit()
+        row = (row[0], name, row[2])
     return {"id": row[0], "display_name": row[1], "timezone": row[2], "provider": provider}
