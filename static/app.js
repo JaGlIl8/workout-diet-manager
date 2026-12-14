@@ -261,7 +261,8 @@ function buildShell() {
         el("a", { href: "/.auth/logout?post_logout_redirect_uri=/", text: "登出" }))),
     shell.week,
     shell.tabs,
-    shell.body);
+    shell.body,
+    privacyLink());
 }
 
 function switchTab(key) {
@@ -1634,7 +1635,11 @@ function renderLogin() {
       el("p", { class: "muted", text: "記錄每週的運動和飲食，請先登入。" }),
       el("a", { class: "login-btn", href: `/.auth/login/google?post_login_redirect_uri=${back}` }, "使用 Google 帳號登入"),
       el("a", { class: "login-btn", href: `/.auth/login/aad?post_login_redirect_uri=${back}` }, "使用 Microsoft 帳號登入"),
-      el("p", { class: "muted small", text: "兩種登入方式是不同的帳號，紀錄不會共用。" })));
+      privacyLink()));
+}
+
+function privacyLink() {
+  return el("footer", { class: "app-footer" }, el("a", { href: "/privacy", text: "隱私權政策" }));
 }
 
 async function init() {
