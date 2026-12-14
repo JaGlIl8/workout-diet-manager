@@ -127,7 +127,7 @@ async function api(method, path, body) {
     throw new Error("連線失敗，請重新整理頁面");
   }
   if (res.ok) return res.json();
-  if (res.status === 401) throw new Error("登入已過期，請重新整理頁面");
+  if (res.status === 401) throw Object.assign(new Error("登入已過期，請重新整理頁面"), { status: 401 });
   if (res.status >= 500) throw new Error("伺服器暫時無法處理，請稍後再試");
   let message = `發生錯誤（${res.status}）`;
   try {
@@ -239,6 +239,7 @@ function changeWeek(days) {
 }
 
 let shell = null;
+const PROVIDER_LABEL = { aad: "Microsoft", google: "Google", dev: "本機開發" };
 
 function buildShell() {
   const tabButton = (key, label) => el("button", {
@@ -251,10 +252,13 @@ function buildShell() {
     tabs: el("div", { class: "tabs" }, tabButton("workout", "運動"), tabButton("food", "飲食")),
     body: el("div"),
   };
+  const provider = PROVIDER_LABEL[state.me.provider] || state.me.provider;
   fill(document.getElementById("app"),
     el("header", { class: "app-header" },
       el("h1", { text: "健身飲食紀錄" }),
-      el("a", { href: "/.auth/logout", text: "登出" })),
+      el("div", { class: "user-box" },
+        el("span", { class: "user-name", title: `${provider} 帳號`, text: state.me.display_name || `${provider} 帳號` }),
+        el("a", { href: "/.auth/logout?post_logout_redirect_uri=/", text: "登出" }))),
     shell.week,
     shell.tabs,
     shell.body);
@@ -1622,6 +1626,17 @@ function goalForm(existing, back) {
 window.addEventListener("error", (e) => toast(`程式錯誤：${e.message}`));
 window.addEventListener("unhandledrejection", (e) => toast(`程式錯誤：${e.reason && e.reason.message ? e.reason.message : e.reason}`));
 
+function renderLogin() {
+  const back = encodeURIComponent("/");
+  fill(document.getElementById("app"),
+    el("section", { class: "login" },
+      el("h1", { text: "健身飲食紀錄" }),
+      el("p", { class: "muted", text: "記錄每週的運動和飲食，請先登入。" }),
+      el("a", { class: "login-btn", href: `/.auth/login/google?post_login_redirect_uri=${back}` }, "使用 Google 帳號登入"),
+      el("a", { class: "login-btn", href: `/.auth/login/aad?post_login_redirect_uri=${back}` }, "使用 Microsoft 帳號登入"),
+      el("p", { class: "muted small", text: "兩種登入方式是不同的帳號，紀錄不會共用。" })));
+}
+
 async function init() {
   try {
     const [me, activities] = await Promise.all([api("GET", "/me"), api("GET", "/activities")]);
@@ -1633,6 +1648,10 @@ async function init() {
     render();
   } catch (e) {
     shell = null;
+    if (e.status === 401) {
+      renderLogin();
+      return;
+    }
     fill(document.getElementById("app"),
       el("p", { class: "danger", text: e.message }),
       el("button", { onclick: () => location.reload() }, "重新整理"));

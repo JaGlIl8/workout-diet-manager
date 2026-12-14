@@ -36,6 +36,10 @@ h2 { font-size: 16px; margin: 0; font-weight: 600; }
 
 .app-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .app-header a { color: var(--muted); font-size: 13px; text-decoration: none; }
+.app-header { gap: 12px; }
+.app-header h1 { flex-shrink: 0; }
+.user-box { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.user-name { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 
@@ -168,3 +172,10 @@ sup { font-size: 10px; color: var(--muted); margin-left: 1px; }
 .grid-4 label.field > span { font-size: 12px; white-space: nowrap; }
 button.more-btn { margin: -4px 0 8px; font-size: 13px; }
 button.add-item-btn { display: block; margin: 0 0 12px; }
+
+.login { text-align: center; padding: 14vh 8px 0; }
+.login h1 { font-size: 22px; margin-bottom: 6px; }
+.login p { margin: 0 0 22px; }
+.login p.small { margin-top: 18px; }
+a.login-btn { display: block; max-width: 320px; margin: 0 auto 10px; padding: 13px; border-radius: 10px; background: var(--card-2); color: var(--text); text-decoration: none; font-size: 16px; }
+a.login-btn:active { opacity: 0.75; }

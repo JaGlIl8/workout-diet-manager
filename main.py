@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from auth import current_user
+from auth import current_user, running_on_azure
 from goals import router as goals_router
 from meals import router as meals_router
 from nutrition import router as nutrition_router
@@ -20,7 +20,13 @@ from workouts import router as workouts_router
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI()
+DOCS_ENABLED = not running_on_azure()
+
+app = FastAPI(
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url="/redoc" if DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
+)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(week_router)
 app.include_router(workouts_router)
