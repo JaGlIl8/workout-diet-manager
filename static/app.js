@@ -1658,4 +1658,11 @@ async function init() {
   }
 }
 
+function clearLoginToken() {
+  if (location.hash.startsWith("#token=")) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+}
+
+clearLoginToken();
 init();
