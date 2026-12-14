@@ -179,3 +179,12 @@ button.add-item-btn { display: block; margin: 0 0 12px; }
 .login p.small { margin-top: 18px; }
 a.login-btn { display: block; max-width: 320px; margin: 0 auto 10px; padding: 13px; border-radius: 10px; background: var(--card-2); color: var(--text); text-decoration: none; font-size: 16px; }
 a.login-btn:active { opacity: 0.75; }
+
+.app-footer { text-align: center; margin: 28px 0 8px; font-size: 13px; }
+.app-footer a { color: var(--muted); }
+.policy { line-height: 1.8; padding-bottom: 32px; }
+.policy h1 { font-size: 22px; margin: 8px 0 4px; }
+.policy h2 { font-size: 17px; margin: 24px 0 6px; }
+.policy ul { padding-left: 20px; margin: 0; }
+.policy li { margin-bottom: 6px; }
+.policy a { color: var(--accent); }

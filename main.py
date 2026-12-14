@@ -40,12 +40,21 @@ def file_version(name):
     return hashlib.md5((STATIC_DIR / name).read_bytes()).hexdigest()[:8]
 
 
-@app.get("/", response_class=HTMLResponse)
-def home():
-    html = (BASE_DIR / "index.html").read_text(encoding="utf-8")
+def page(name):
+    html = (BASE_DIR / name).read_text(encoding="utf-8")
     html = html.replace("__APP_JS_VERSION__", file_version("app.js"))
     html = html.replace("__STYLE_CSS_VERSION__", file_version("style.css"))
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return page("index.html")
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy():
+    return page("privacy.html")
 
 
 @app.get("/manifest.json")
