@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS ai_usage;
 DROP TABLE IF EXISTS weekly_reviews;
 DROP TABLE IF EXISTS goal_proposals;
 DROP TABLE IF EXISTS ai_messages;

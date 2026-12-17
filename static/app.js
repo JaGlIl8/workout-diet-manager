@@ -128,14 +128,13 @@ async function api(method, path, body) {
   }
   if (res.ok) return res.json();
   if (res.status === 401) throw Object.assign(new Error("登入已過期，請重新整理頁面"), { status: 401 });
-  if (res.status >= 500) throw new Error("伺服器暫時無法處理，請稍後再試");
-  let message = `發生錯誤（${res.status}）`;
+  let message = res.status >= 500 ? "伺服器暫時無法處理，請稍後再試" : `發生錯誤（${res.status}）`;
   try {
     const data = await res.json();
     if (typeof data.detail === "string") message = data.detail;
     else if (Array.isArray(data.detail)) message = "有欄位的格式不正確，請檢查數字";
   } catch {}
-  throw new Error(message);
+  throw Object.assign(new Error(message), { status: res.status });
 }
 
 function toast(message) {
@@ -742,7 +741,8 @@ function renderMealList(n) {
         el("div", {},
           el("strong", { text: `${fmt(m.totals.calories)} kcal` }),
           el("span", { class: "muted small",
-            text: ` · 蛋白質 ${fmt(m.totals.protein_g)} · 碳水 ${fmt(m.totals.carbs_g)} · 脂肪 ${fmt(m.totals.fat_g)} g` })),
+            text: ` · 蛋白質 ${fmt(m.totals.protein_g)} · 碳水 ${fmt(m.totals.carbs_g)} · 脂肪 ${fmt(m.totals.fat_g)} g` }),
+          SOURCE_LABEL[m.source] ? el("span", { class: "tag muted source-tag", text: SOURCE_LABEL[m.source] }) : null),
         el("div", { class: "muted small",
           text: m.items.map((i) => (i.portion_desc ? `${i.food_name} ${i.portion_desc}` : i.food_name)).join("、") })),
       n.meals.editable ? el("button", {
@@ -808,8 +808,64 @@ function blankMealItem() {
   return {
     food_name: "", portion_desc: "", calories: null,
     protein_g: null, fat_g: null, carbs_g: null, sugar_g: null, fiber_g: null, sodium_mg: null,
-    more: false,
+    confidence: null, more: false,
   };
+}
+
+const MEAL_NUTRIENTS = ["calories", "protein_g", "fat_g", "carbs_g", "sugar_g", "fiber_g", "sodium_mg"];
+const WHOLE_NUMBER_FIELDS = new Set(["calories", "sodium_mg"]);
+const CONFIDENCE_LABEL = { high: "高", medium: "中", low: "低" };
+const AI_IMAGE_SIZE = { photo: 1024, label: 1600 };
+const SOURCE_LABEL = { photo: "拍照估計", label: "營養標示" };
+
+function isBlankMealItem(item) {
+  return !item.food_name.trim() && !item.portion_desc.trim() && MEAL_NUTRIENTS.every((key) => item[key] === null);
+}
+
+function pickImage() {
+  return new Promise((resolve) => {
+    const input = el("input", { type: "file", accept: "image/*" });
+    input.addEventListener("change", () => resolve(input.files[0] || null));
+    input.click();
+  });
+}
+
+async function shrinkImage(file, maxSide) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error("這張照片的格式無法讀取，請換一張，或改用截圖");
+  }
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+function aiItem(raw, kind) {
+  const item = { ...blankMealItem(), ...raw, portion_desc: raw.portion_desc || "" };
+  item.more = Boolean(item.portion_desc || item.fiber_g !== null || item.sodium_mg !== null);
+  if (kind === "label") {
+    item.base = Object.fromEntries(MEAL_NUTRIENTS.map((key) => [key, raw[key]]));
+    item.basePortion = item.portion_desc;
+    item.servings = 1;
+  }
+  return item;
+}
+
+function applyServings(item, servings) {
+  item.servings = servings;
+  for (const key of MEAL_NUTRIENTS) {
+    const value = item.base[key];
+    if (value === null) item[key] = null;
+    else if (WHOLE_NUMBER_FIELDS.has(key)) item[key] = Math.round(value * servings);
+    else item[key] = Math.round(value * servings * 10) / 10;
+  }
+  item.portion_desc = (servings === 1 ? item.basePortion : `${item.basePortion} × ${servings}`).slice(0, 50);
 }
 
 function buildMealForm(existing) {
@@ -817,6 +873,7 @@ function buildMealForm(existing) {
   const day = n.forDay;
   const form = {
     eaten_at: existing ? existing.eaten_at : (day === state.today ? nowHHMM() : "12:00"),
+    source: existing ? existing.source : "manual",
     items: existing
       ? existing.items.map((i) => ({
           ...i,
@@ -828,6 +885,55 @@ function buildMealForm(existing) {
   const box = el("div", { class: "form-box" });
   const preview = el("div", { class: "hint" });
   const error = el("div", { class: "error" });
+  let aiBusy = null;
+  let aiMessage = "";
+
+  function aiSection() {
+    const ai = state.me.ai;
+    if (!ai || ai.limit <= 0) return null;
+    const left = Math.max(ai.limit - ai.used, 0);
+    const button = (kind, label) => el("button", {
+      type: "button",
+      class: "toggle",
+      disabled: aiBusy !== null || left === 0,
+      onclick: () => analyze(kind),
+    }, aiBusy === kind ? "辨識中…" : label);
+    return el("div", { class: "ai-box" },
+      el("div", { class: "row-buttons" }, button("photo", "拍餐點"), button("label", "拍營養標示")),
+      aiMessage ? el("div", { class: "small ai-message", text: aiMessage }) : null,
+      el("div", { class: "muted small", text: left === 0
+        ? "今天的 AI 辨識次數已經用完了"
+        : `AI 會幫你填表，儲存前請確認數字。今天還能用 ${left} 次` }));
+  }
+
+  async function analyze(kind) {
+    const file = await pickImage();
+    if (!file) return;
+    error.textContent = "";
+    aiMessage = "";
+    aiBusy = kind;
+    draw();
+    try {
+      const image = await shrinkImage(file, AI_IMAGE_SIZE[kind]);
+      const result = await api("POST", "/meals/analyze", { kind, image });
+      state.me.ai = result.ai;
+      if (result.items.length === 0) {
+        aiMessage = result.note || "照片裡找不到可以辨識的內容，請換一張試試";
+      } else {
+        const added = result.items.map((raw) => aiItem(raw, kind));
+        const kept = form.items.filter((item) => !isBlankMealItem(item));
+        form.items = [...kept, ...added].slice(0, MAX_MEAL_ITEMS);
+        form.source = kind;
+        aiMessage = `AI 填入了 ${added.length} 項。${result.note}`;
+      }
+    } catch (e) {
+      if (e.status === 429 && state.me.ai) state.me.ai.used = state.me.ai.limit;
+      error.textContent = e.message;
+    } finally {
+      aiBusy = null;
+      draw();
+    }
+  }
 
   function updatePreview() {
     const kcal = form.items.reduce((sum, i) => sum + (itemKcal(i) || 0), 0);
@@ -848,17 +954,47 @@ function buildMealForm(existing) {
 
   function itemEditor(item, index) {
     let kcalInput = null;
+    let servingsField = null;
     const updateKcalHint = () => {
       const kcal = macroKcal(item);
       kcalInput.placeholder = kcal === null ? "自動計算" : `約 ${kcal}`;
     };
-    const set = (key) => (v) => { item[key] = v; updateKcalHint(); updatePreview(); };
+    const set = (key) => (v) => {
+      item[key] = v;
+      if (item.base && MEAL_NUTRIENTS.includes(key)) {
+        item.base = null;
+        if (servingsField) servingsField.hidden = true;
+      }
+      updateKcalHint();
+      updatePreview();
+    };
     const kcalField = numberField("熱量 kcal", item.calories, set("calories"));
     kcalInput = kcalField.querySelector("input");
     updateKcalHint();
+    if (item.base) {
+      servingsField = el("div", { class: "servings" },
+        el("label", { class: "field" },
+          el("span", { text: "吃了幾份" }),
+          el("input", {
+            type: "number", min: "0.1", step: "0.1", inputmode: "decimal",
+            value: item.servings,
+            onchange: (e) => {
+              const servings = Number(e.target.value);
+              if (!(servings > 0)) {
+                e.target.value = item.servings;
+                return;
+              }
+              applyServings(item, servings);
+              draw();
+            },
+          })),
+        el("p", { class: "muted small", text: "數字是標示上的每份 × 份數，改份數會重新計算" }));
+    }
     return el("div", { class: "meal-item-form" },
       el("div", { class: "meal-item-head" },
-        el("span", { class: "field-label", text: `第 ${index + 1} 項` }),
+        el("span", { class: "field-label" },
+          `第 ${index + 1} 項`,
+          item.confidence ? el("span", { class: `tag conf-${item.confidence}`, text: `AI 把握：${CONFIDENCE_LABEL[item.confidence]}` }) : null),
         form.items.length > 1 ? el("button", {
           type: "button",
           class: "link-btn danger",
@@ -867,6 +1003,7 @@ function buildMealForm(existing) {
       el("div", { class: "grid-2" },
         textField("名稱", item.food_name, "100", "例如：雞腿便當", (v) => { item.food_name = v; }),
         kcalField),
+      servingsField,
       el("div", { class: "grid-4" },
         MEAL_MAIN_FIELDS.map(([key, label]) => numberField(label, item[key], set(key), { step: "0.1", inputmode: "decimal" }))),
       item.more
@@ -884,6 +1021,7 @@ function buildMealForm(existing) {
     return {
       eaten_on: day,
       eaten_at: form.eaten_at,
+      source: form.source,
       items: form.items.map((i) => ({
         food_name: i.food_name.trim(),
         portion_desc: i.portion_desc.trim() || null,
@@ -894,6 +1032,7 @@ function buildMealForm(existing) {
         sugar_g: i.sugar_g,
         fiber_g: i.fiber_g,
         sodium_mg: i.sodium_mg,
+        confidence: i.confidence || null,
       })),
     };
   }
@@ -939,6 +1078,7 @@ function buildMealForm(existing) {
       el("label", { class: "field" },
         el("span", { text: "時間" }),
         el("input", { type: "time", value: form.eaten_at, oninput: (e) => { form.eaten_at = e.target.value; } })),
+      aiSection(),
       form.items.map(itemEditor),
       form.items.length < MAX_MEAL_ITEMS ? el("button", {
         type: "button",

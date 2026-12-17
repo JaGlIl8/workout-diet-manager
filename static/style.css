@@ -188,3 +188,15 @@ a.login-btn:active { opacity: 0.75; }
 .policy ul { padding-left: 20px; margin: 0; }
 .policy li { margin-bottom: 6px; }
 .policy a { color: var(--accent); }
+
+.ai-box { border: 1px dashed var(--border); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+.ai-box .row-buttons { margin-bottom: 8px; }
+.ai-message { margin-bottom: 4px; }
+.meal-item-head .field-label { display: flex; align-items: center; gap: 8px; }
+.tag.conf-high { background: rgba(110, 190, 130, 0.16); color: var(--success); }
+.tag.conf-medium { background: rgba(230, 180, 90, 0.16); color: rgb(230, 190, 120); }
+.tag.conf-low { background: rgba(230, 120, 120, 0.16); color: var(--danger); }
+.servings { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; }
+.servings .field { margin-bottom: 8px; }
+.servings p { margin: 0 0 8px; }
+.source-tag { margin-left: 6px; }

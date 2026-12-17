@@ -4,6 +4,8 @@ CREATE TABLE users (
     auth_id       NVARCHAR(200) NOT NULL,
     display_name  NVARCHAR(100),
     timezone      NVARCHAR(50)  NOT NULL DEFAULT 'Asia/Taipei',
+    ai_daily_limit INT          NOT NULL CONSTRAINT df_users_ai_daily_limit DEFAULT 0
+                                CONSTRAINT ck_users_ai_daily_limit CHECK (ai_daily_limit >= 0),
     created_at    DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT uq_users_auth UNIQUE (auth_provider, auth_id)
 );
@@ -184,4 +186,11 @@ CREATE TABLE weekly_reviews (
     content    NVARCHAR(MAX) NOT NULL,
     created_at DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
     PRIMARY KEY (user_id, week_start)
+);
+
+CREATE TABLE ai_usage (
+    user_id    INT  NOT NULL REFERENCES users(id),
+    used_on    DATE NOT NULL,
+    used_count INT  NOT NULL DEFAULT 0,
+    CONSTRAINT pk_ai_usage PRIMARY KEY (user_id, used_on)
 );

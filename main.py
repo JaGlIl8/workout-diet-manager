@@ -9,12 +9,15 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+import ai_quota
 from auth import current_user, running_on_azure
+from db import get_db
 from goals import router as goals_router
 from meals import router as meals_router
 from nutrition import router as nutrition_router
 from progress import router as progress_router
 from week import router as week_router
+from weeks import today_local
 from workouts import router as workouts_router
 
 BASE_DIR = Path(__file__).parent
@@ -68,5 +71,11 @@ def icon():
 
 
 @app.get("/me")
-def me(user: dict = Depends(current_user)):
-    return user
+def me(user: dict = Depends(current_user), conn=Depends(get_db)):
+    cursor = conn.cursor()
+    today = today_local(user["timezone"])
+    ai = {
+        "limit": ai_quota.daily_limit(cursor, user["id"]),
+        "used": ai_quota.used_count(cursor, user["id"], today),
+    }
+    return {**user, "ai": ai}

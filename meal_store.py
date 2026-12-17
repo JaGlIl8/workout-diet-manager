@@ -1,6 +1,6 @@
 from meal_rules import INTEGER_FIELDS, NUTRIENT_FIELDS, sum_nutrients
 
-ITEM_COLUMNS = ("food_name", "portion_desc", *NUTRIENT_FIELDS)
+ITEM_COLUMNS = ("food_name", "portion_desc", *NUTRIENT_FIELDS, "confidence")
 
 
 def number(field, value):
@@ -34,8 +34,8 @@ def meals_for_day(cursor, user_id, day):
     )
     by_id = {m["id"]: m for m in meals}
     for r in cursor.fetchall():
-        item = {"id": r[1], "food_name": r[2], "portion_desc": r[3]}
-        for field, value in zip(NUTRIENT_FIELDS, r[4:], strict=True):
+        item = {"id": r[1], "food_name": r[2], "portion_desc": r[3], "confidence": r[-1]}
+        for field, value in zip(NUTRIENT_FIELDS, r[4:-1], strict=True):
             item[field] = number(field, value)
         by_id[r[0]]["items"].append(item)
 
@@ -59,20 +59,20 @@ def insert_items(cursor, meal_id, items):
         cursor.execute(sql, (meal_id, *[item.get(c) for c in ITEM_COLUMNS]))
 
 
-def insert_meal(cursor, user_id, eaten_on, eaten_at, items):
+def insert_meal(cursor, user_id, eaten_on, eaten_at, source, items):
     cursor.execute(
-        "INSERT INTO meals (user_id, eaten_on, eaten_at, source) OUTPUT INSERTED.id VALUES (?, ?, ?, 'manual')",
-        (user_id, eaten_on, eaten_at),
+        "INSERT INTO meals (user_id, eaten_on, eaten_at, source) OUTPUT INSERTED.id VALUES (?, ?, ?, ?)",
+        (user_id, eaten_on, eaten_at, source),
     )
     meal_id = cursor.fetchone()[0]
     insert_items(cursor, meal_id, items)
     return meal_id
 
 
-def replace_meal(cursor, user_id, meal_id, eaten_on, eaten_at, items):
+def replace_meal(cursor, user_id, meal_id, eaten_on, eaten_at, source, items):
     cursor.execute(
-        "UPDATE meals SET eaten_on = ?, eaten_at = ? WHERE id = ? AND user_id = ?",
-        (eaten_on, eaten_at, meal_id, user_id),
+        "UPDATE meals SET eaten_on = ?, eaten_at = ?, source = ? WHERE id = ? AND user_id = ?",
+        (eaten_on, eaten_at, source, meal_id, user_id),
     )
     cursor.execute("DELETE FROM meal_items WHERE meal_id = ?", (meal_id,))
     insert_items(cursor, meal_id, items)
