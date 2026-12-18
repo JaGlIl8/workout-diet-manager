@@ -200,3 +200,5 @@ a.login-btn:active { opacity: 0.75; }
 .servings .field { margin-bottom: 8px; }
 .servings p { margin: 0 0 8px; }
 .source-tag { margin-left: 6px; }
+
+.boot { min-height: 70vh; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }

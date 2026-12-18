@@ -1782,7 +1782,14 @@ function privacyLink() {
   return el("footer", { class: "app-footer" }, el("a", { href: "/privacy", text: "隱私權政策" }));
 }
 
-async function init() {
+const BOOT_RETRIES = 12;
+const BOOT_RETRY_MS = 5000;
+
+function renderBoot(message) {
+  fill(document.getElementById("app"), el("p", { class: "muted boot", text: message }));
+}
+
+async function init(attempt = 1) {
   try {
     const [me, activities] = await Promise.all([api("GET", "/me"), api("GET", "/activities")]);
     state.me = me;
@@ -1797,9 +1804,16 @@ async function init() {
       renderLogin();
       return;
     }
+    const waking = !e.status || e.status >= 500;
+    if (waking && attempt < BOOT_RETRIES) {
+      renderBoot("伺服器正在啟動，請稍候…");
+      await wait(BOOT_RETRY_MS);
+      return init(attempt + 1);
+    }
     fill(document.getElementById("app"),
-      el("p", { class: "danger", text: e.message }),
-      el("button", { onclick: () => location.reload() }, "重新整理"));
+      el("div", { class: "boot" },
+        el("p", { class: "danger", text: e.message }),
+        el("button", { onclick: () => location.reload() }, "重新整理")));
   }
 }
 
