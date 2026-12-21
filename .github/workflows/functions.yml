@@ -1,0 +1,47 @@
+name: Deploy functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - function_app.py
+      - weekly_job.py
+      - nutrition_store.py
+      - nutrition_rules.py
+      - weeks.py
+      - db.py
+      - host.json
+      - requirements.txt
+      - .github/workflows/functions.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RESOURCE_GROUP: learn-rg
+  FUNCTION_APP: workout-diet-jobs-jemar
+  FUNCTION_FILES: function_app.py weekly_job.py nutrition_store.py nutrition_rules.py weeks.py db.py host.json requirements.txt
+
+jobs:
+  deploy-functions:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy-functions
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build package
+        run: zip func.zip $FUNCTION_FILES
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy to Azure Functions
+        run: az functionapp deployment source config-zip -g $RESOURCE_GROUP -n $FUNCTION_APP --src func.zip --build-remote true
