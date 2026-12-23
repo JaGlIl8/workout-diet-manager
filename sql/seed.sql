@@ -1,17 +1,19 @@
-INSERT INTO activities (code, name_zh, kind, met, supports_distance) VALUES
-('running',     N'跑步',     'cardio',   8.0, 1),
-('walking',     N'快走',     'cardio',   4.3, 1),
-('cycling',     N'騎腳踏車', 'cardio',   7.5, 1),
-('swimming',    N'游泳',     'cardio',   6.0, 1),
-('jump_rope',   N'跳繩',     'cardio',  11.0, 0),
-('squat',       N'深蹲',     'strength', 5.0, 0),
-('push_up',     N'伏地挺身', 'strength', 3.8, 0),
-('pull_up',     N'引體向上', 'strength', 3.8, 0),
-('sit_up',      N'仰臥起坐', 'strength', 3.8, 0),
-('lunge',       N'弓箭步',   'strength', 3.8, 0),
-('plank',       N'平板支撐', 'strength', 3.8, 0),
-('deadlift',    N'硬舉',     'strength', 6.0, 0),
-('bench_press', N'臥推',     'strength', 5.0, 0);
+INSERT INTO activities (code, name_zh, kind, met, supports_distance, goal_metric) VALUES
+('running',        N'跑步',       'cardio',   8.0, 1, 'distance'),
+('walking',        N'快走',       'cardio',   4.3, 1, 'distance'),
+('cycling',        N'騎腳踏車',   'cardio',   7.5, 1, 'distance'),
+('swimming',       N'游泳',       'cardio',   6.0, 1, 'distance'),
+('jump_rope',      N'跳繩',       'cardio',  11.0, 0, 'minutes'),
+('squat',          N'徒手深蹲',   'strength', 5.0, 0, 'reps'),
+('push_up',        N'伏地挺身',   'strength', 3.8, 0, 'reps'),
+('pull_up',        N'引體向上',   'strength', 3.8, 0, 'reps'),
+('sit_up',         N'仰臥起坐',   'strength', 3.8, 0, 'reps'),
+('lunge',          N'徒手弓箭步', 'strength', 3.8, 0, 'reps'),
+('plank',          N'平板支撐',   'strength', 3.8, 0, 'minutes'),
+('deadlift',       N'硬舉',       'strength', 6.0, 0, 'volume'),
+('bench_press',    N'臥推',       'strength', 5.0, 0, 'volume'),
+('weighted_squat', N'負重深蹲',   'strength', 5.0, 0, 'volume'),
+('weighted_lunge', N'負重弓箭步', 'strength', 5.0, 0, 'volume');
 
 INSERT INTO nutrients (code, name_zh, unit) VALUES
 ('vit_a',     N'維生素 A',   N'μg'),
