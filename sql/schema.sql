@@ -37,25 +37,24 @@ CREATE TABLE activities (
     name_zh           NVARCHAR(50)  NOT NULL,
     kind              VARCHAR(10)   NOT NULL CHECK (kind IN ('cardio', 'strength')),
     met               DECIMAL(4,1)  NOT NULL,
-    supports_distance BIT           NOT NULL DEFAULT 0
+    supports_distance BIT           NOT NULL DEFAULT 0,
+    goal_metric       VARCHAR(10)   NOT NULL
+                      CONSTRAINT ck_activities_goal_metric CHECK (goal_metric IN ('distance', 'volume', 'reps', 'minutes'))
 );
 
 CREATE TABLE goals (
-    id              INT IDENTITY PRIMARY KEY,
-    user_id         INT          NOT NULL REFERENCES users(id),
-    activity_id     INT          NOT NULL REFERENCES activities(id),
-    goal_type       VARCHAR(15)  NOT NULL CHECK (goal_type IN ('days', 'total_minutes', 'total_distance', 'total_sets')),
-    target_value    DECIMAL(6,1) NOT NULL CHECK (target_value > 0),
-    min_minutes     INT,
-    min_distance_km DECIMAL(5,2),
-    min_sets        INT,
-    min_reps        INT,
-    start_week      DATE         NOT NULL,
-    end_week        DATE,
-    source          VARCHAR(10)  NOT NULL CHECK (source IN ('manual', 'ai')),
-    created_at      DATETIME2    NOT NULL DEFAULT SYSUTCDATETIME(),
+    id           INT IDENTITY PRIMARY KEY,
+    user_id      INT          NOT NULL REFERENCES users(id),
+    activity_id  INT          NOT NULL REFERENCES activities(id),
+    metric       VARCHAR(10)  NOT NULL CHECK (metric IN ('distance', 'volume', 'reps', 'minutes')),
+    target_value DECIMAL(9,1) NOT NULL CHECK (target_value > 0),
+    start_week   DATE         NOT NULL,
+    end_week     DATE,
+    source       VARCHAR(10)  NOT NULL CHECK (source IN ('manual', 'ai')),
+    created_at   DATETIME2    NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT ck_goals_weeks CHECK (end_week IS NULL OR end_week > start_week)
 );
+CREATE UNIQUE INDEX uq_goals_active ON goals (user_id, activity_id) WHERE end_week IS NULL;
 
 CREATE TABLE workouts (
     id          INT IDENTITY PRIMARY KEY,
