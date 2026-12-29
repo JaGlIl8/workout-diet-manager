@@ -1,5 +1,6 @@
 from dotenv import load_dotenv
 
+# 要最先執行，後面才讀得到 .env 裡的設定
 load_dotenv()
 
 import hashlib
@@ -23,6 +24,7 @@ from workouts import router as workouts_router
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 
+# /docs 只在本機開，正式網站不公開 API 清單
 DOCS_ENABLED = not running_on_azure()
 
 app = FastAPI(
@@ -39,6 +41,7 @@ app.include_router(nutrition_router)
 app.include_router(meals_router)
 
 
+# 檔案內容變了，網址的 ?v= 就會變，瀏覽器才不會繼續用舊的快取
 def file_version(name):
     return hashlib.md5((STATIC_DIR / name).read_bytes()).hexdigest()[:8]
 

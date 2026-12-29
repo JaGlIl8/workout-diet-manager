@@ -12,6 +12,7 @@ from weeks import goal_effective_week, today_local, week_start
 
 router = APIRouter(tags=["goals"])
 
+# 順序要跟 goal_to_dict 的 r[0] 到 r[7] 對得上
 GOAL_COLUMNS = (
     "g.id, g.activity_id, a.name_zh, g.metric, g.target_value, "
     "g.start_week, g.end_week, g.source"
@@ -27,6 +28,7 @@ class GoalUpdate(BaseModel):
     target_value: float = Field(gt=0)
 
 
+# r 是查詢結果的一列
 def goal_to_dict(r):
     return {
         "id": r[0],
@@ -47,10 +49,12 @@ def ensure_valid_target(metric, target_value):
         raise HTTPException(status_code=400, detail=error)
 
 
+# 現在新增或修改目標的話，會從哪一週開始算
 def effective_week_for(cursor, user):
     today = today_local(user["timezone"])
     this_week = week_start(today)
     cursor.execute(
+        # 只想知道有沒有紀錄，不需要內容
         "SELECT TOP 1 1 FROM workouts WHERE user_id = ? AND logged_on BETWEEN ? AND ?",
         (user["id"], this_week, this_week + timedelta(days=6)),
     )
@@ -68,6 +72,7 @@ def insert_goal(cursor, user_id, activity_id, metric, target_value, start_week, 
     return cursor.fetchone()[0]
 
 
+# 別人的目標也會回 404，不透露那個 id 存在
 def load_active_goal(cursor, goal_id, user):
     cursor.execute(
         "SELECT activity_id, metric, start_week, end_week FROM goals WHERE id = ? AND user_id = ?",
@@ -81,6 +86,8 @@ def load_active_goal(cursor, goal_id, user):
     return {"activity_id": row[0], "metric": row[1], "start_week": row[2]}
 
 
+# 修改和刪除都走這裡，new_target 是 None 就代表刪除
+# commit 由呼叫的 API 做
 def change_goal(cursor, user, goal_id, new_target: Optional[float], source):
     old = load_active_goal(cursor, goal_id, user)
     if new_target is not None:
@@ -99,6 +106,7 @@ def change_goal(cursor, user, goal_id, new_target: Optional[float], source):
         return {"status": "updated", "id": goal_id, "effective_week": str(effective)}
 
     cursor.execute(
+        # end_week 是「從這週起就不算了」，最後有效的是前一週
         "UPDATE goals SET end_week = ? WHERE id = ? AND user_id = ?",
         (effective, goal_id, user["id"]),
     )
@@ -110,6 +118,7 @@ def change_goal(cursor, user, goal_id, new_target: Optional[float], source):
     return {"status": "replaced", "id": new_id, "effective_week": str(effective)}
 
 
+# week 是正在看的那一週，this_week 是現在這一週
 def goals_data(cursor, user, week, this_week):
     cursor.execute(
         f"SELECT {GOAL_COLUMNS} FROM goals g JOIN activities a ON a.id = g.activity_id "
@@ -120,6 +129,7 @@ def goals_data(cursor, user, week, this_week):
     active = [goal_to_dict(r) for r in cursor.fetchall()]
     cursor.execute(
         f"SELECT {GOAL_COLUMNS} FROM goals g JOIN activities a ON a.id = g.activity_id "
+        # 已經設定好、但還沒開始的目標
         "WHERE g.user_id = ? AND g.start_week > ? AND g.end_week IS NULL "
         "ORDER BY g.start_week, g.id",
         (user["id"], this_week),
@@ -153,6 +163,7 @@ def add_goal(g: GoalIn, user: dict = Depends(current_user), conn=Depends(get_db)
         "SELECT id FROM goals WHERE user_id = ? AND activity_id = ? AND end_week IS NULL",
         (user["id"], g.activity_id),
     )
+    # 資料庫的 uq_goals_active 也會擋，先查一次是為了給看得懂的訊息
     existing = cursor.fetchone()
     if existing is not None:
         raise HTTPException(

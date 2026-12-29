@@ -1,4 +1,7 @@
+# 公式和比例的出處寫在 app.js 的 SOURCES，畫面最下面的註腳就是那些
+# 身體活動等級固定用「低」，運動另外照紀錄加上去
 PAL_BASE = 1.3
+# 減重少吃 15%、增肌多吃 10%，這是我們自己定的
 OBJECTIVE_FACTOR = {"lose": 0.85, "maintain": 1.0, "gain": 1.10}
 PROTEIN_PER_KG = {"lose": 1.8, "maintain": 1.4, "gain": 1.6}
 FAT_RATIO = 0.25
@@ -9,11 +12,13 @@ FIBER_PER_1000_KCAL = 14
 SODIUM_LIMIT_MG = 2300
 MIN_AGE = 19
 MAX_AGE = 100
+# 沒填時間時用來估算：一組大約 2 分鐘，每公里大約幾分鐘
 MINUTES_PER_SET = 2
 MINUTES_PER_KM = {"running": 6, "walking": 11, "cycling": 3, "swimming": 25}
 DEFAULT_MINUTES_PER_KM = 8
 
 
+# REE 是安靜熱量消耗，也就是整天躺著也會用掉的熱量
 def ree_per_kg(sex, age, weight_kg, height_cm):
     male = 1 if sex == "M" else 0
     return 23.1811 + 2.2589 * male - 0.01807 * age - 0.1448 * weight_kg + 0.03797 * height_cm
@@ -27,6 +32,7 @@ def round_to(value, step):
     return int(round(value / step) * step)
 
 
+# 先把脂肪算成 25%，如果碳水不在 50% 到 65% 之間，再調整脂肪
 def split_macros(calories, protein_g):
     protein_kcal = protein_g * 4
     fat_kcal = calories * FAT_RATIO
@@ -45,6 +51,7 @@ def base_targets(sex, age, height_cm, weight_kg, objective):
     maintenance = resting * PAL_BASE
     calories = maintenance * OBJECTIVE_FACTOR[objective]
     if objective == "lose":
+        # 減重也不能吃得比安靜消耗還少
         calories = max(calories, resting)
     calories = round_to(calories, 10)
 
@@ -79,6 +86,7 @@ def base_targets(sex, age, height_cm, weight_kg, objective):
     }
 
 
+# 回傳 (分鐘, 是不是估算的)。有填時間就用填的，沒有才用距離或組數估
 def workout_minutes(code, minutes, distance_km, sets):
     if minutes:
         return minutes, False
@@ -89,6 +97,7 @@ def workout_minutes(code, minutes, distance_km, sets):
     return 0, False
 
 
+# 運動完身體還會多消耗一點熱量，強度越高越多
 def epee_ratio(met):
     if met >= 6:
         return 0.08
@@ -100,10 +109,12 @@ def epee_ratio(met):
 def exercise_kcal(met, weight_kg, minutes):
     hours = minutes / 60
     gross = met * weight_kg * hours
+    # 扣掉 1 MET，因為躺著也會消耗的那份已經算在每天的基本量裡了
     above_rest = max(met - 1, 0) * weight_kg * hours
     return above_rest + gross * epee_ratio(met)
 
 
+# 運動多消耗的熱量全部用碳水補，1 公克 4 大卡
 def day_targets(base, extra_kcal):
     extra = round_to(extra_kcal, 10)
     return {
@@ -116,6 +127,7 @@ def day_targets(base, extra_kcal):
     }
 
 
+# 只有出生年，所以不管生日過了沒
 def age_in(year, birth_year):
     return year - birth_year
 

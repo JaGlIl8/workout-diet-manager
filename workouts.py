@@ -15,6 +15,7 @@ from workout_rules import check_day_minutes, check_metrics
 router = APIRouter(tags=["workouts"])
 
 
+# 前端送來的一筆運動。這裡只管數字範圍，哪些必填由 workout_rules 檢查
 class WorkoutIn(BaseModel):
     logged_on: date
     activity_id: int
@@ -26,6 +27,7 @@ class WorkoutIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+# workout_id 只有修改時才有
 def validate_workout(cursor, user, w: WorkoutIn, workout_id=None):
     cursor.execute("SELECT code, goal_metric FROM activities WHERE id = ?", (w.activity_id,))
     activity = cursor.fetchone()
@@ -39,9 +41,11 @@ def validate_workout(cursor, user, w: WorkoutIn, workout_id=None):
     cursor.execute(
         "SELECT a.code, w.minutes, w.distance_km, w.sets "
         "FROM workouts w JOIN activities a ON a.id = w.activity_id "
+        # 同一天的其他紀錄。修改時要排除自己，不然會重複算；id 從 1 開始，所以新增時用 0 就不會排除任何一筆
         "WHERE w.user_id = ? AND w.logged_on = ? AND w.id <> ?",
         (user["id"], w.logged_on, workout_id or 0),
     )
+    # workout_minutes 回傳 (分鐘, 是不是估算的)，這裡只要分鐘
     total = sum(
         workout_minutes(c, m, float(d) if d is not None else None, s)[0]
         for c, m, d, s in cursor.fetchall()
@@ -52,6 +56,7 @@ def validate_workout(cursor, user, w: WorkoutIn, workout_id=None):
         raise HTTPException(status_code=400, detail=error)
 
 
+# 順便確認這筆是自己的，別人的一樣回 404
 def load_own_workout_date(cursor, workout_id, user):
     cursor.execute(
         "SELECT logged_on FROM workouts WHERE id = ? AND user_id = ?",
@@ -63,6 +68,7 @@ def load_own_workout_date(cursor, workout_id, user):
     return row[0]
 
 
+# week 是那一週的週日。下面 r 的編號就是 SELECT 的欄位順序
 def week_workouts(cursor, user, week, today):
     week_end = week + timedelta(days=6)
     cursor.execute(
@@ -137,6 +143,7 @@ def add_workout(w: WorkoutIn, user: dict = Depends(current_user), conn=Depends(g
 def update_workout(workout_id: int, w: WorkoutIn, user: dict = Depends(current_user), conn=Depends(get_db)):
     cursor = conn.cursor()
     old_date = load_own_workout_date(cursor, workout_id, user)
+    # 原本的日期和改成的日期都要在範圍內，才不能把舊紀錄搬進來改
     ensure_editable(old_date, user)
     ensure_editable(w.logged_on, user)
     validate_workout(cursor, user, w, workout_id)

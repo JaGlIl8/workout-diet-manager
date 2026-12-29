@@ -12,6 +12,7 @@ from weeks import (
 )
 
 
+# 2026-11-29 和 2026-12-06 都是週日，看日期時可以對照
 class WeekStartTest(unittest.TestCase):
     def test_saturday_goes_back_to_sunday(self):
         self.assertEqual(week_start(date(2026, 12, 5)), date(2026, 11, 29))

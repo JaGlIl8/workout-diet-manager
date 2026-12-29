@@ -1,3 +1,4 @@
+-- 加上 AI 辨識的每日次數。重複執行沒關係，全新的資料庫不需要跑
 IF COL_LENGTH('users', 'ai_daily_limit') IS NULL
     ALTER TABLE users ADD ai_daily_limit INT NOT NULL
         CONSTRAINT df_users_ai_daily_limit DEFAULT 0

@@ -46,6 +46,7 @@ class ManualTargetsIn(BaseModel):
     carbs_g: int = Field(ge=0, le=1000)
 
 
+# 那天運動總共多消耗多少熱量。estimated 代表有些時間是估的
 def exercise_for_day(cursor, user_id, day, weight_kg):
     cursor.execute(
         "SELECT a.code, a.name_zh, a.met, w.minutes, w.distance_km, w.sets "
@@ -85,6 +86,7 @@ def put_profile(p: ProfileIn, user: dict = Depends(current_user), conn=Depends(g
         "updated_at = SYSUTCDATETIME() WHERE user_id = ?",
         (p.sex, p.birth_year, p.height_cm, p.objective, user["id"]),
     )
+    # 沒有更新到任何一列，代表還沒有資料，改成新增
     if cursor.rowcount == 0:
         cursor.execute(
             "INSERT INTO user_profiles (user_id, sex, birth_year, height_cm, objective) VALUES (?, ?, ?, ?, ?)",
@@ -97,6 +99,7 @@ def put_profile(p: ProfileIn, user: dict = Depends(current_user), conn=Depends(g
     return {"status": "saved"}
 
 
+# 同一天只留一筆體重，再記一次就是覆蓋
 def upsert_weight(cursor, user_id, measured_on, weight_kg):
     cursor.execute(
         "UPDATE body_weights SET weight_kg = ? WHERE user_id = ? AND measured_on = ?",
@@ -181,6 +184,7 @@ def set_manual_targets(t: ManualTargetsIn, user: dict = Depends(current_user), c
         "protein_g": t.protein_g,
         "fat_g": t.fat_g,
         "carbs_g": t.carbs_g,
+        # 自訂只能改熱量和三大營養素，纖維和鈉還是照公式
         "fiber_g": round(t.calories / 1000 * FIBER_PER_1000_KCAL),
         "sodium_mg": SODIUM_LIMIT_MG,
     }
@@ -196,6 +200,7 @@ def clear_manual_targets(user: dict = Depends(current_user), conn=Depends(get_db
     row = stored_target(cursor, user["id"], this_week)
     if row is None or row["source"] != "manual":
         return {"status": "unchanged"}
+    # 這週才設定的就直接刪掉；更早設定的要留著，過去幾週還會用到
     if row["start_week"] == this_week:
         cursor.execute("DELETE FROM nutrition_targets WHERE id = ?", (row["id"],))
     else:

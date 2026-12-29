@@ -1,3 +1,5 @@
+-- 注意：會刪掉所有資料。之後要重跑 schema.sql 和 seed.sql
+-- 被別人參考的表要最後刪，所以順序跟建立時相反
 DROP TABLE IF EXISTS ai_usage;
 DROP TABLE IF EXISTS weekly_reviews;
 DROP TABLE IF EXISTS goal_proposals;

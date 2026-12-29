@@ -14,6 +14,7 @@ def load_profile(cursor, user_id):
     return {"sex": row[0], "birth_year": row[1], "height_cm": float(row[2]), "objective": row[3]}
 
 
+# as_of 那天或之前最近的一次體重。如果那時還沒量過，就用最早的一次
 def weight_as_of(cursor, user_id, as_of):
     cursor.execute(
         "SELECT TOP 1 weight_kg, measured_on FROM body_weights "
@@ -33,6 +34,7 @@ def weight_as_of(cursor, user_id, as_of):
     return {"weight_kg": float(row[0]), "measured_on": str(row[1])}
 
 
+# 那一週有效的目標，沒有存過就回傳 None
 def stored_target(cursor, user_id, week):
     cursor.execute(
         "SELECT TOP 1 id, calories, protein_g, fat_g, carbs_g, fiber_g, sodium_mg, start_week, source "
@@ -48,6 +50,7 @@ def stored_target(cursor, user_id, week):
     return {"id": row[0], "values": values, "start_week": row[7], "source": row[8]}
 
 
+# 回傳 (算好的目標, 缺什麼)，兩個一定有一個是 None
 def formula_for_week(cursor, user_id, week):
     profile = load_profile(cursor, user_id)
     if profile is None:
@@ -65,6 +68,7 @@ def values_of(targets):
     return {k: targets[k] for k in TARGET_FIELDS}
 
 
+# row 是目前有效的那一筆。這週才開始的就直接改，以前開始的就結束它、另外新增，過去幾週才不會變
 def save_for_week(cursor, user_id, row, values, week, source):
     if row is not None and row["start_week"] == week:
         cursor.execute(
@@ -89,6 +93,7 @@ def read_targets_for_week(cursor, user_id, week):
 
     computed, missing = formula_for_week(cursor, user_id, week)
     if row is not None:
+        # 存完之後如果改過體重或個人資料，現在算的會跟當時存的不一樣，就不顯示計算過程
         same = computed is not None and values_of(computed) == row["values"]
         return {
             "values": row["values"],
@@ -101,6 +106,7 @@ def read_targets_for_week(cursor, user_id, week):
     return {"values": values_of(computed), "source": "formula", "breakdown": computed["breakdown"], "snapshot": False}
 
 
+# 把公式算出來的結果存成這週的目標。自訂的不會被蓋掉。回傳發生了什麼事，給排程記錄用
 def refresh_snapshot(cursor, user_id, week):
     row = stored_target(cursor, user_id, week)
     if row is not None and row["source"] == "manual":
