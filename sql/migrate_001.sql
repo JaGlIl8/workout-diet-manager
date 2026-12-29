@@ -1,3 +1,5 @@
+-- 把舊的資料庫升級成新版目標（每週總量）。重複執行沒關係，全新的資料庫不需要跑
+-- 用 EXEC 包起來，是因為 SQL Server 會先檢查整份檔案，看到還沒建立的欄位就會報錯
 IF COL_LENGTH('activities', 'goal_metric') IS NULL
     ALTER TABLE activities ADD goal_metric VARCHAR(10) NULL;
 
@@ -21,6 +23,7 @@ IF OBJECT_ID('ck_activities_goal_metric') IS NULL
     EXEC('ALTER TABLE activities ADD CONSTRAINT ck_activities_goal_metric
           CHECK (goal_metric IN (''distance'', ''volume'', ''reps'', ''minutes''))');
 
+-- 舊版的 goals 欄位差太多，直接整張刪掉重建
 IF COL_LENGTH('goals', 'goal_type') IS NOT NULL
     DROP TABLE goals;
 

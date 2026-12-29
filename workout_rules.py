@@ -1,6 +1,7 @@
 MINUTES_PER_DAY = 1440
 
 
+# 每種運動要填的欄位不一樣。有問題就回傳錯誤訊息，沒問題回傳 None
 def check_metrics(goal_metric, minutes, distance_km, sets, reps, weight_kg):
     has_sets = sets is not None or reps is not None
 
@@ -18,6 +19,7 @@ def check_metrics(goal_metric, minutes, distance_km, sets, reps, weight_kg):
             return "這個項目只能記錄時間"
         return None
 
+    # 走到這裡只剩徒手和負重，兩種都要填組數和次數
     if distance_km is not None:
         return "這個項目不能記錄距離"
     if sets is None or reps is None:
@@ -36,6 +38,7 @@ def check_metrics(goal_metric, minutes, distance_km, sets, reps, weight_kg):
     return "不認識的項目類型"
 
 
+# 跟 progress.py 的 SQL、app.js 的 amountOf 是同一套算法，要改就一起改
 def workout_amount(goal_metric, minutes, distance_km, sets, reps, weight_kg):
     if goal_metric == "distance":
         return distance_km or 0

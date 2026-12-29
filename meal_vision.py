@@ -1,6 +1,7 @@
 from meal_rules import INTEGER_FIELDS, MAX_ITEMS, NUTRIENT_FIELDS, kcal_from_macros
 
 CONFIDENCE = ("high", "medium", "low")
+# 跟 meals.py 的 MealItemIn 上限一樣
 LIMITS = {
     "calories": 10000,
     "protein_g": 1000,
@@ -14,6 +15,7 @@ NAME_MAX = 100
 PORTION_MAX = 50
 NOTE_MAX = 200
 
+# strict 模式要求每個欄位都要出現在 required，不知道的值就讓 AI 填 null
 ITEM_SCHEMA = {
     "type": "object",
     "properties": {
@@ -67,6 +69,7 @@ PROMPTS = {
     ),
 }
 
+# 營養標示的字很小，要用 high 才看得清楚；餐點用 low 就夠，也比較省
 DETAIL = {"photo": "low", "label": "high"}
 
 
@@ -83,11 +86,13 @@ def build_messages(kind, image_url):
     ]
 
 
+# 下面幾個 clean_ 都在整理 AI 的回答。它不一定照規矩來，不能直接相信
 def clean_text(value, limit):
     return value.strip()[:limit] if isinstance(value, str) else ""
 
 
 def clean_number(field, value):
+    # True 在 Python 裡也算整數，要另外擋掉
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         return None
     value = min(value, LIMITS[field])
@@ -103,12 +108,14 @@ def clean_item(raw):
     item = {"food_name": name, "portion_desc": clean_text(raw.get("portion_desc"), PORTION_MAX) or None}
     for field in NUTRIENT_FIELDS:
         item[field] = clean_number(field, raw.get(field))
+    # 糖是碳水的一部分，不可能比碳水多
     if item["sugar_g"] is not None and item["carbs_g"] is not None and item["sugar_g"] > item["carbs_g"]:
         item["sugar_g"] = item["carbs_g"]
     if item["calories"] is None:
         item["calories"] = kcal_from_macros(item)
     if item["calories"] is None:
         return None
+    # 沒說有多少把握，就當成沒把握
     item["confidence"] = raw.get("confidence") if raw.get("confidence") in CONFIDENCE else "low"
     return item
 

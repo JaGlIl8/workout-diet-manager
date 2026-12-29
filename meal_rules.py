@@ -1,9 +1,12 @@
+# meal_store 和 meal_vision 都照這個順序
 NUTRIENT_FIELDS = ("calories", "protein_g", "fat_g", "carbs_g", "sugar_g", "fiber_g", "sodium_mg")
 INTEGER_FIELDS = {"calories", "sodium_mg"}
 MAX_ITEMS = 20
+# 每公克有幾大卡
 KCAL_PER_GRAM = {"protein_g": 4, "fat_g": 9, "carbs_g": 4}
 
 
+# 有問題就回傳錯誤訊息，沒問題回傳 None
 def check_item(item):
     name = (item.get("food_name") or "").strip()
     if not name:
@@ -28,6 +31,7 @@ def check_meal(items):
     return None
 
 
+# 沒填的欄位當成 0
 def sum_nutrients(rows):
     totals = {}
     for field in NUTRIENT_FIELDS:
@@ -36,12 +40,14 @@ def sum_nutrients(rows):
     return totals
 
 
+# 三大營養素都沒填就算不出來，回傳 None
 def kcal_from_macros(item):
     if all(item.get(key) is None for key in KCAL_PER_GRAM):
         return None
     return int(round(sum((item.get(key) or 0) * kcal for key, kcal in KCAL_PER_GRAM.items())))
 
 
+# 有填熱量就用填的，沒填才用三大營養素推算
 def fill_calories(item):
     if item.get("calories") is not None:
         return item

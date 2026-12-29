@@ -1,3 +1,4 @@
+/* 顏色集中在這裡，其他地方都用 var(--名稱) */
 :root {
   --bg: rgb(30, 30, 34);
   --card: rgb(40, 42, 48);
@@ -14,10 +15,12 @@
   color-scheme: dark;
 }
 
+/* 寬度包含內距和邊框，width: 100% 才不會超出去 */
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
+  /* safe-area 是 iPhone 底部那條橫線的高度 */
   padding: 12px 14px calc(24px + env(safe-area-inset-bottom));
   font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, -apple-system, sans-serif;
   background: var(--bg);
@@ -110,9 +113,11 @@ input, select, textarea {
 .error { color: var(--danger); font-size: 14px; min-height: 20px; margin-bottom: 8px; }
 
 .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--card-2); border: 1px solid var(--border); padding: 10px 16px; border-radius: 10px; z-index: 20; max-width: 90vw; }
+/* 重新讀取時先變淡，也不讓人點 */
 .is-loading { opacity: 0.5; pointer-events: none; transition: opacity 0.15s; }
 
 .ico { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-weight: 600; flex-shrink: 0; line-height: 1; }
+/* 圓環，中間的字用 position: absolute 疊上去 */
 .rings-wrap { position: relative; width: 100%; max-width: 260px; margin: 0 auto 8px; }
 .rings { width: 100%; display: block; }
 .rings .seg { cursor: pointer; transition: opacity 0.15s; }
@@ -124,6 +129,8 @@ input, select, textarea {
 .row-buttons { display: flex; gap: 8px; }
 .row-buttons button { flex: 1; }
 
+/* 面板展開和收起的動畫。height 不能從 0 動到 auto，所以改用 grid 的 0fr 到 1fr */
+/* 0.3s 要跟 app.js 的 PANEL_MS 一樣 */
 .slide { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.3s ease, opacity 0.3s ease; }
 .slide.open { grid-template-rows: 1fr; opacity: 1; }
 .slide-inner { overflow: hidden; min-height: 0; }
@@ -132,6 +139,7 @@ input, select, textarea {
 .form-title { font-weight: 600; font-size: 16px; margin-bottom: 6px; }
 .field-label { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .cat { font-size: 12px; color: var(--muted); margin: 12px 0 6px; display: flex; align-items: center; gap: 8px; }
+/* 分類標題右邊那條線 */
 .cat::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
 .picker-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .pick { background: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; font-size: 12px; color: var(--muted); border-radius: 10px; }
@@ -182,6 +190,7 @@ a.login-btn:active { opacity: 0.75; }
 
 .app-footer { text-align: center; margin: 28px 0 8px; font-size: 13px; }
 .app-footer a { color: var(--muted); }
+/* 隱私權頁面 */
 .policy { line-height: 1.8; padding-bottom: 32px; }
 .policy h1 { font-size: 22px; margin: 8px 0 4px; }
 .policy h2 { font-size: 17px; margin: 24px 0 6px; }
@@ -189,6 +198,7 @@ a.login-btn:active { opacity: 0.75; }
 .policy li { margin-bottom: 6px; }
 .policy a { color: var(--accent); }
 
+/* 飲食表單的 AI 辨識區塊 */
 .ai-box { border: 1px dashed var(--border); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
 .ai-box .row-buttons { margin-bottom: 8px; }
 .ai-message { margin-bottom: 4px; }
@@ -201,4 +211,5 @@ a.login-btn:active { opacity: 0.75; }
 .servings p { margin: 0 0 8px; }
 .source-tag { margin-left: 6px; }
 
+/* 載入中的畫面，文字放在正中間 */
 .boot { min-height: 70vh; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }

@@ -38,6 +38,7 @@ class MealIn(BaseModel):
     items: list[MealItemIn]
 
 
+# image 是 data:image/jpeg;base64,... 這種文字，照片用完就丟，不會存起來
 class AnalyzeIn(BaseModel):
     kind: Literal["photo", "label"]
     image: str = Field(max_length=4_000_000)
@@ -89,6 +90,7 @@ def add_meal(m: MealIn, user: dict = Depends(current_user), conn=Depends(get_db)
 @router.put("/meals/{meal_id}")
 def update_meal(meal_id: int, m: MealIn, user: dict = Depends(current_user), conn=Depends(get_db)):
     cursor = conn.cursor()
+    # 原本的日期和改成的日期都要在範圍內
     ensure_editable(own_meal_date(cursor, user, meal_id), user)
     ensure_editable(m.eaten_on, user)
     items = clean_items(m)
@@ -116,6 +118,7 @@ def analyze_meal(a: AnalyzeIn, user: dict = Depends(current_user), conn=Depends(
     limit = ai_quota.daily_limit(cursor, user["id"])
     if limit <= 0:
         raise HTTPException(status_code=403, detail="你的帳號目前沒有開放 AI 辨識")
+    # 先扣次數再呼叫 AI。反過來的話，連按好幾次就會超過上限
     used = ai_quota.take_one(cursor, user["id"], today, limit)
     if used is None:
         conn.rollback()
@@ -125,6 +128,7 @@ def analyze_meal(a: AnalyzeIn, user: dict = Depends(current_user), conn=Depends(
     try:
         raw = chat_json(build_messages(a.kind, a.image), "meal_analysis", RESULT_SCHEMA)
     except Exception:
+        # AI 出錯不是使用者的問題，把次數還回去
         logging.exception("meal analysis failed for user %s", user["id"])
         ai_quota.give_back(cursor, user["id"], today)
         conn.commit()

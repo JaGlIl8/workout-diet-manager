@@ -1,3 +1,6 @@
+-- 從零開始建資料庫時用的，內容永遠是最新版。已經有資料的資料庫要用 migrate_*.sql 升級
+
+-- 同一個人用 Google 和 Microsoft 登入會是兩個帳號
 CREATE TABLE users (
     id            INT IDENTITY PRIMARY KEY,
     auth_provider NVARCHAR(20)  NOT NULL,
@@ -10,6 +13,7 @@ CREATE TABLE users (
     CONSTRAINT uq_users_auth UNIQUE (auth_provider, auth_id)
 );
 
+-- 一個人只有一筆，所以直接用 user_id 當主鍵
 CREATE TABLE user_profiles (
     user_id       INT PRIMARY KEY REFERENCES users(id),
     sex           CHAR(1)      CHECK (sex IN ('M', 'F')),
@@ -31,6 +35,7 @@ CREATE TABLE body_weights (
     CONSTRAINT uq_body_weights_day UNIQUE (user_id, measured_on)
 );
 
+-- 運動種類，所有人共用。met 是運動強度，goal_metric 決定目標怎麼算
 CREATE TABLE activities (
     id                INT IDENTITY PRIMARY KEY,
     code              VARCHAR(30)   NOT NULL UNIQUE,
@@ -42,6 +47,8 @@ CREATE TABLE activities (
                       CONSTRAINT ck_activities_goal_metric CHECK (goal_metric IN ('distance', 'volume', 'reps', 'minutes'))
 );
 
+-- 每週目標。start_week 和 end_week 都是週日，end_week 是 NULL 代表還在進行
+-- 改目標時不會蓋掉舊的，會結束舊的再新增一筆，以前的達成率才不會變
 CREATE TABLE goals (
     id           INT IDENTITY PRIMARY KEY,
     user_id      INT          NOT NULL REFERENCES users(id),
@@ -54,8 +61,10 @@ CREATE TABLE goals (
     created_at   DATETIME2    NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT ck_goals_weeks CHECK (end_week IS NULL OR end_week > start_week)
 );
+-- 每種運動同時只能有一個進行中的目標
 CREATE UNIQUE INDEX uq_goals_active ON goals (user_id, activity_id) WHERE end_week IS NULL;
 
+-- 運動紀錄。每種運動用到的欄位不同，所以數字都可以是 NULL，由 workout_rules.py 檢查
 CREATE TABLE workouts (
     id          INT IDENTITY PRIMARY KEY,
     user_id     INT          NOT NULL REFERENCES users(id),
@@ -71,6 +80,7 @@ CREATE TABLE workouts (
 );
 CREATE INDEX ix_workouts_user_day ON workouts (user_id, logged_on);
 
+-- 每週的營養目標，跟 goals 一樣用 start_week 和 end_week 保留歷史
 CREATE TABLE nutrition_targets (
     id         INT IDENTITY PRIMARY KEY,
     user_id    INT          NOT NULL REFERENCES users(id),
@@ -87,6 +97,7 @@ CREATE TABLE nutrition_targets (
     CONSTRAINT ck_nutrition_targets_weeks CHECK (end_week IS NULL OR end_week > start_week)
 );
 
+-- 一餐一筆，吃了哪些東西在 meal_items
 CREATE TABLE meals (
     id         INT IDENTITY PRIMARY KEY,
     user_id    INT           NOT NULL REFERENCES users(id),
@@ -114,6 +125,7 @@ CREATE TABLE meal_items (
 );
 CREATE INDEX ix_meal_items_meal ON meal_items (meal_id);
 
+-- 常吃的食物，還沒有做
 CREATE TABLE my_foods (
     id           INT IDENTITY PRIMARY KEY,
     user_id      INT           NOT NULL REFERENCES users(id),
@@ -129,6 +141,7 @@ CREATE TABLE my_foods (
     created_at   DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
 );
 
+-- 以下四張是保健食品用的，還沒有做
 CREATE TABLE nutrients (
     code      VARCHAR(20)   PRIMARY KEY,
     name_zh   NVARCHAR(50)  NOT NULL,
@@ -158,6 +171,7 @@ CREATE TABLE supplement_logs (
     PRIMARY KEY (supplement_id, taken_on)
 );
 
+-- 以下三張是 AI 教練用的，還沒有做
 CREATE TABLE ai_messages (
     id         INT IDENTITY PRIMARY KEY,
     user_id    INT           NOT NULL REFERENCES users(id),
@@ -187,6 +201,7 @@ CREATE TABLE weekly_reviews (
     PRIMARY KEY (user_id, week_start)
 );
 
+-- 每人每天用了幾次 AI 辨識
 CREATE TABLE ai_usage (
     user_id    INT  NOT NULL REFERENCES users(id),
     used_on    DATE NOT NULL,

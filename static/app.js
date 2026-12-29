@@ -1,4 +1,5 @@
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+// 每種運動的圖示文字和顏色，圓環和紀錄列表共用。ink 是疊在 color 上面的字色
 const ACTIVITY_STYLE = {
   running: { char: "跑", color: "#1D9E75", ink: "#ffffff" },
   walking: { char: "走", color: "#5DCAA5", ink: "#04342C" },
@@ -17,6 +18,7 @@ const ACTIVITY_STYLE = {
   plank: { char: "板", color: "#97C459", ink: "#173404" },
 };
 const FALLBACK_STYLE = { char: "運", color: "#888780", ink: "#ffffff" };
+// 圓環畫太多圈會看不清楚，第 6 個目標開始改用長條
 const MAX_RINGS = 5;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -27,12 +29,14 @@ const METRIC_GROUPS = [
   ["minutes", "計時"],
 ];
 
+// 畫面需要的資料全部放這裡。改完 state 再呼叫 render()，畫面就會照著重畫
 const state = {
   me: null,
   activities: [],
   activityById: {},
   today: null,
   thisWeek: null,
+  // viewWeek 是使用者想看的週，dataWeek 是手上資料的週，兩個不同就代表還在讀取
   viewWeek: null,
   workouts: null,
   progress: null,
@@ -48,25 +52,30 @@ const state = {
   tab: "workout",
 };
 
+// 每次讀取都給一個編號，用來判斷回來的是不是最新的那一次
 let loadSeq = 0;
 
+// s 是 "2026-12-23" 這種文字。不直接用 new Date(s)，因為它會當成 UTC，時區不同時可能差一天
 function parseDate(s) {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d);
 }
 
+// d 是 Date 物件，轉回 "2026-12-23"
 function toISO(d) {
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
+// s 是日期文字，n 可以是負的
 function addDays(s, n) {
   const d = parseDate(s);
   d.setDate(d.getDate() + n);
   return toISO(d);
 }
 
+// 回傳 s 那一週的週日，跟後端的 week_start 一樣
 function weekStartOf(s) {
   const d = parseDate(s);
   d.setDate(d.getDate() - d.getDay());
@@ -86,6 +95,7 @@ function fmt(n) {
   return Number(n).toLocaleString("zh-TW", { maximumFractionDigits: 1 });
 }
 
+// 建立一個 HTML 元素。on 開頭的是事件，其他就是屬性，後面接著放子元素
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -99,6 +109,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// null 和 false 會直接跳過，所以外面可以寫「條件 ? 元素 : null」
 function appendAll(node, children) {
   for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
@@ -110,11 +121,13 @@ function add(node, ...children) {
   appendAll(node, children);
 }
 
+// 清空再放新的內容
 function fill(node, ...children) {
   node.replaceChildren();
   appendAll(node, children);
 }
 
+// 跟後端溝通都走這裡。失敗就丟出 Error，message 是可以直接給使用者看的文字
 async function api(method, path, body) {
   let res;
   try {
@@ -141,6 +154,7 @@ function toast(message) {
   const node = document.getElementById("toast");
   node.textContent = message;
   node.hidden = false;
+  // 前一則還沒消失就跳新的，要重新計時
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { node.hidden = true; }, 2800);
 }
@@ -149,6 +163,7 @@ function editableFrom() {
   return addDays(state.thisWeek, -7);
 }
 
+// 日期文字的格式固定，可以直接比大小
 function canEditViewWeek() {
   return state.viewWeek >= editableFrom();
 }
@@ -162,6 +177,7 @@ function unitOf(metric) {
   return { distance: "km", volume: "kg", reps: "下", minutes: "分鐘" }[metric] || "";
 }
 
+// w 是一筆運動紀錄。算法要跟後端 progress.py 的 SQL 一樣
 function amountOf(metric, w) {
   const n = (v) => Number(v) || 0;
   if (metric === "distance") return n(w.distance_km);
@@ -215,9 +231,11 @@ async function refresh() {
   render();
   try {
     const data = await fetchWeek(state.viewWeek);
+    // 等資料的時候使用者又換了一週，這次的結果就不要了
     if (seq !== loadSeq) return;
     if (data.dataWeek !== state.dataWeek) state.selectedWorkout = null;
     Object.assign(state, data, { loading: false, nutrition: null });
+    // 換週之後飲食的資料也要重抓
     nutritionFor = null;
     if (!state.foodDay || weekStartOf(state.foodDay) !== state.viewWeek) {
       state.foodDay = defaultFoodDay();
@@ -237,6 +255,7 @@ function changeWeek(days) {
   refresh();
 }
 
+// 標題、分頁這些不會變的部分只建立一次，之後 render() 只換中間的內容
 let shell = null;
 const PROVIDER_LABEL = { aad: "Microsoft", google: "Google", dev: "本機開發" };
 
@@ -271,6 +290,7 @@ function switchTab(key) {
   render();
 }
 
+// 依照 state 把畫面重畫一次
 function render() {
   if (!shell) buildShell();
   fill(shell.week, renderWeekBar());
@@ -294,6 +314,7 @@ function renderBody() {
     ? [renderProgress(), renderRecords()]
     : [renderFood()];
   const wrapper = el("div", { class: state.loading ? "is-loading" : "" }, content);
+  // 要等新元素放進頁面後才找得到，所以晚一點再套用選取效果
   queueMicrotask(() => (state.tab === "food" ? applyMealSelection(false) : applySelection(false)));
   return wrapper;
 }
@@ -312,17 +333,20 @@ function renderWeekBar() {
     el("button", { class: "icon-btn", "aria-label": "下一週", disabled: isThisWeek, onclick: () => changeWeek(7) }, "›"));
 }
 
+// SVG 元素要用 createElementNS 建立，用 el() 做出來的不會顯示
 function svg(tag, attrs = {}) {
   const node = document.createElementNS(SVG_NS, tag);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
   return node;
 }
 
+// 再點一次同一筆就是取消選取
 function selectWorkout(id, scroll) {
   state.selectedWorkout = state.selectedWorkout === id ? null : id;
   applySelection(scroll);
 }
 
+// 點圓環或點列表，兩邊會一起亮。圓環中間的字也跟著換
 function applySelection(scroll) {
   const sel = state.selectedWorkout;
   document.querySelectorAll("[data-workout]").forEach((node) => {
@@ -348,11 +372,13 @@ function applySelection(scroll) {
   }
 }
 
+// 每個目標一圈，最外圈是第一個。圈上每一段是一筆紀錄，方便看出是哪次運動貢獻的
 function renderRings(goals) {
   const size = 220;
   const c = size / 2;
   const outer = 100;
   const gap = 5;
+  // 目標越多圈就越細，中間留 38 放文字
   const width = Math.min(18, (outer - 38) / goals.length - gap);
   const root = svg("svg", { viewBox: `0 0 ${size} ${size}`, class: "rings", role: "img", "aria-label": "本週目標圓環" });
 
@@ -369,6 +395,7 @@ function renderRings(goals) {
     let start = 0;
     for (const { w, amount } of records) {
       const room = circumference - start;
+      // 這一圈已經滿了，超過目標的部分不再往下畫
       if (room <= 1) break;
       const length = Math.min((amount / g.target) * circumference, room);
       const visible = Math.max(length - segGap, 1);
@@ -376,8 +403,10 @@ function renderRings(goals) {
         cx: c, cy: c, r, fill: "none",
         stroke: styleOf(g.activity_id).color,
         "stroke-width": width,
+        // 畫一段弧：dasharray 決定多長，dashoffset 決定從哪裡開始
         "stroke-dasharray": `${visible} ${circumference}`,
         "stroke-dashoffset": -start,
+        // SVG 的圓從右邊開始畫，轉 -90 度才會從正上方開始
         transform: `rotate(-90 ${c} ${c})`,
         class: "seg",
         "data-workout": w.id,
@@ -466,6 +495,7 @@ function renderRecords() {
           el("div", { class: "muted small", text: detailOf(w) })),
         w.editable ? el("button", {
           class: "edit-btn",
+          // 不擋的話，點「編輯」也會算成點了這一列
           onclick: (e) => { e.stopPropagation(); openWorkoutForm(w); },
         }, "編輯") : null));
     }
@@ -481,6 +511,7 @@ function renderRecords() {
 }
 
 let nutritionSeq = 0;
+// 目前已經讀取（或正在讀取）哪一天的飲食資料，避免重複抓
 let nutritionFor = null;
 
 function defaultFoodDay() {
@@ -512,6 +543,7 @@ async function loadNutrition() {
   if (state.tab === "food") render();
 }
 
+// 存檔之後呼叫：先收起表單，再重新抓資料
 async function reloadNutrition(message) {
   closePanel();
   await wait(PANEL_MS);
@@ -535,6 +567,7 @@ function segmentedChoice(options, value, onpick) {
     }, label)));
 }
 
+// n 裡面有 profile、day（營養目標）、meals（吃了什麼），由 loadNutrition 放進來
 function renderFood() {
   const n = state.nutrition;
   if (!n || (n.error && n.forDay !== state.foodDay)) {
@@ -552,6 +585,7 @@ function renderFood() {
       el("p", { class: "muted small", text: "用來計算每天的熱量和營養素目標，之後隨時可以修改。" }),
       buildProfileForm(true));
   }
+  // 換了日期但新資料還沒回來，先把舊的變淡，不要整個閃掉
   const stale = n.forDay !== state.foodDay;
   if (stale) ensureNutrition();
   return el("div", { class: stale ? "is-loading" : "" },
@@ -611,9 +645,11 @@ function renderFoodRings(meals, target) {
       .map((m) => ({ id: m.id, value: m.totals[ring.key] || 0 }))
       .filter((part) => part.value > 0);
 
+    // 從最晚新增的那餐開始分配，直到圈滿為止，所以剛吃的一定看得到
     const shares = new Map();
     let room = 1;
     for (const part of [...parts].sort((a, b) => b.id - a.id)) {
+      // 小數相減會留下一點點誤差，不能直接跟 0 比
       if (room < 0.001) break;
       const share = Math.min(part.value / goal, room);
       shares.set(part.id, share);
@@ -795,6 +831,7 @@ function nowHHMM() {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+// 跟後端的 kcal_from_macros 一樣：蛋白質 4、脂肪 9、碳水 4
 function macroKcal(item) {
   if (item.protein_g === null && item.fat_g === null && item.carbs_g === null) return null;
   return Math.round((item.protein_g || 0) * 4 + (item.fat_g || 0) * 9 + (item.carbs_g || 0) * 4);
@@ -822,6 +859,7 @@ function isBlankMealItem(item) {
   return !item.food_name.trim() && !item.portion_desc.trim() && MEAL_NUTRIENTS.every((key) => item[key] === null);
 }
 
+// 叫出選照片的視窗。使用者選好之後才會有結果，所以包成 Promise
 function pickImage() {
   return new Promise((resolve) => {
     const input = el("input", { type: "file", accept: "image/*" });
@@ -830,6 +868,7 @@ function pickImage() {
   });
 }
 
+// 先在手機上縮小再上傳，比較快，也比較省 AI 的費用
 async function shrinkImage(file, maxSide) {
   let bitmap;
   try {
@@ -846,6 +885,7 @@ async function shrinkImage(file, maxSide) {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
+// 把 AI 回傳的一項變成表單用的格式。營養標示要記住「每份」的數字，之後改份數才能重算
 function aiItem(raw, kind) {
   const item = { ...blankMealItem(), ...raw, portion_desc: raw.portion_desc || "" };
   item.more = Boolean(item.portion_desc || item.fiber_g !== null || item.sodium_mg !== null);
@@ -857,6 +897,7 @@ function aiItem(raw, kind) {
   return item;
 }
 
+// 永遠從每份的數字重新乘，不要拿乘過的再乘
 function applyServings(item, servings) {
   item.servings = servings;
   for (const key of MEAL_NUTRIENTS) {
@@ -868,6 +909,7 @@ function applyServings(item, servings) {
   item.portion_desc = (servings === 1 ? item.basePortion : `${item.basePortion} × ${servings}`).slice(0, 50);
 }
 
+// existing 有值就是編輯那一餐，沒有就是新增
 function buildMealForm(existing) {
   const n = state.nutrition;
   const day = n.forDay;
@@ -885,6 +927,7 @@ function buildMealForm(existing) {
   const box = el("div", { class: "form-box" });
   const preview = el("div", { class: "hint" });
   const error = el("div", { class: "error" });
+  // 正在辨識哪一種（photo 或 label），null 代表沒有在跑
   let aiBusy = null;
   let aiMessage = "";
 
@@ -921,6 +964,7 @@ function buildMealForm(existing) {
         aiMessage = result.note || "照片裡找不到可以辨識的內容，請換一張試試";
       } else {
         const added = result.items.map((raw) => aiItem(raw, kind));
+        // 還沒填的空白項目就丟掉，已經填的留著
         const kept = form.items.filter((item) => !isBlankMealItem(item));
         form.items = [...kept, ...added].slice(0, MAX_MEAL_ITEMS);
         form.source = kind;
@@ -961,6 +1005,7 @@ function buildMealForm(existing) {
     };
     const set = (key) => (v) => {
       item[key] = v;
+      // 手動改過數字，就不能再用份數重算，不然會把使用者改的蓋掉
       if (item.base && MEAL_NUTRIENTS.includes(key)) {
         item.base = null;
         if (servingsField) servingsField.hidden = true;
@@ -978,6 +1023,7 @@ function buildMealForm(existing) {
           el("input", {
             type: "number", min: "0.1", step: "0.1", inputmode: "decimal",
             value: item.servings,
+            // 用 onchange 不用 oninput，因為 draw() 會重建輸入框，打到一半游標會跳掉
             onchange: (e) => {
               const servings = Number(e.target.value);
               if (!(servings > 0)) {
@@ -1017,6 +1063,7 @@ function buildMealForm(existing) {
           }, "＋ 份量、纖維、鈉"));
   }
 
+  // 整理成後端 MealIn 要的格式
   function payload() {
     return {
       eaten_on: day,
@@ -1330,14 +1377,18 @@ function numberField(label, value, oninput, { step = "1", inputmode = "numeric",
     }));
 }
 
+// 要跟 style.css 裡 .slide 的 0.3s 一樣
 const PANEL_MS = 300;
+// 目前開著的那個面板元素
 let panelSlide = null;
+// 動畫還在跑的時候不接受新的操作
 let panelBusy = false;
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// 每種面板剛打開時的狀態。寫成函式，每次打開才會是全新的一份
 const PANEL_DEFAULTS = {
   workout: () => ({ kind: "workout", existing: null, presetActivityId: null }),
   goals: () => ({ kind: "goals", view: "list", editing: null }),
@@ -1360,6 +1411,7 @@ function updatePanelButtons() {
   });
 }
 
+// 同時只開一個面板，已經有開著的就先收起來再開新的
 async function openPanel(panel) {
   if (panelBusy) return;
   panelBusy = true;
@@ -1370,6 +1422,7 @@ async function openPanel(panel) {
     }
     state.panel = { ...panel, opened: false };
     render();
+    // 先讓瀏覽器真的畫出「收起」的樣子，再加上 open，不然會直接跳出來，沒有動畫
     if (panelSlide) panelSlide.getBoundingClientRect();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (panelSlide && state.panel) {
@@ -1401,6 +1454,7 @@ function openWorkoutForm(existing, presetActivityId = null) {
   openPanel({ kind: "workout", existing, presetActivityId });
 }
 
+// kinds 是這個位置能放哪些面板，不傳就是都可以
 function renderPanelSlot(kinds = null) {
   if (!state.panel) {
     panelSlide = null;
@@ -1437,6 +1491,7 @@ function activityPicker(selectedId, onpick, hidden = new Set()) {
   });
 }
 
+// existing 有值就是編輯。presetActivityId 是從圖例點進來時，先幫忙選好的運動
 function buildWorkoutForm(existing, presetActivityId) {
   const defaultDate = state.viewWeek === state.thisWeek ? state.today : addDays(state.viewWeek, 6);
   const form = existing
@@ -1457,6 +1512,7 @@ function buildWorkoutForm(existing, presetActivityId) {
     const sameWeek = weekStartOf(form.logged_on) === state.viewWeek;
     const goal = sameWeek && state.progress.goals.find((g) => g.activity_id === form.activity_id);
     if (goal) {
+      // 編輯時要先扣掉這筆原本的量，不然會算兩次
       const before = existing && existing.activity_id === form.activity_id && weekStartOf(existing.logged_on) === state.viewWeek ? oldAmount : 0;
       const after = goal.done - before + amount;
       text += `，儲存後達成 ${Math.floor((after / goal.target) * 100)}%`;
@@ -1466,6 +1522,7 @@ function buildWorkoutForm(existing, presetActivityId) {
 
   function dayPicker() {
     const chipWeek = weekStartOf(form.logged_on);
+    // 換週時停在同樣的星期幾，但不能超過今天
     const pickWeek = (week) => {
       const sameWeekday = addDays(week, parseDate(form.logged_on).getDay());
       form.logged_on = sameWeekday > state.today ? state.today : sameWeekday;
@@ -1518,6 +1575,7 @@ function buildWorkoutForm(existing, presetActivityId) {
       reps: ["sets", "reps"],
       minutes: ["minutes"],
     }[metricOf(form.activity_id)];
+    // 這種運動用不到的欄位一律送 null，後端看到不該有的欄位會拒絕
     const values = Object.fromEntries(
       ["minutes", "distance_km", "sets", "reps", "weight_kg"].map((k) => [k, fields.includes(k) ? form[k] ?? null : null]));
     return { logged_on: form.logged_on, activity_id: form.activity_id, note: form.note || "", ...values };
@@ -1557,6 +1615,7 @@ function buildWorkoutForm(existing, presetActivityId) {
   }
 
   function pick(id) {
+    // 換了運動，之前填的數字就沒有意義了
     if (id !== form.activity_id) {
       for (const k of ["minutes", "distance_km", "sets", "reps", "weight_kg"]) form[k] = null;
     }
@@ -1617,6 +1676,7 @@ function buildGoalsPanel() {
   return box;
 }
 
+// g.end_week 有值代表已經排定結束，不能再改
 function goalList(showForm) {
   const row = (g, note) => el("div", { class: "goal" },
     el("div", { class: "goal-top" },
@@ -1655,6 +1715,7 @@ async function stopGoal(goal) {
 }
 
 function goalForm(existing, back) {
+  // 已經有目標的運動就不用再出現在選單裡
   const taken = new Set([...state.goals.goals, ...state.goals.upcoming]
     .filter((g) => g.end_week === null)
     .map((g) => g.activity_id));
@@ -1676,6 +1737,7 @@ function goalForm(existing, back) {
   const error = el("div", { class: "error" });
   let targetInput = null;
 
+  // 負重的目標是總重量，很難自己想，所以給四個數字幫忙算
   function calculator() {
     const result = el("div", { class: "hint" });
     const recalc = () => {
@@ -1764,6 +1826,7 @@ function goalForm(existing, back) {
   return wrap;
 }
 
+// 手機上看不到 console，有沒接到的錯誤就直接顯示出來
 window.addEventListener("error", (e) => toast(`程式錯誤：${e.message}`));
 window.addEventListener("unhandledrejection", (e) => toast(`程式錯誤：${e.reason && e.reason.message ? e.reason.message : e.reason}`));
 
@@ -1782,6 +1845,7 @@ function privacyLink() {
   return el("footer", { class: "app-footer" }, el("a", { href: "/privacy", text: "隱私權政策" }));
 }
 
+// 免費方案閒置後要等它醒來，大約試一分鐘
 const BOOT_RETRIES = 12;
 const BOOT_RETRY_MS = 5000;
 
@@ -1789,6 +1853,7 @@ function renderBoot(message) {
   fill(document.getElementById("app"), el("p", { class: "muted boot", text: message }));
 }
 
+// 打開網頁後第一個執行的函式
 async function init(attempt = 1) {
   try {
     const [me, activities] = await Promise.all([api("GET", "/me"), api("GET", "/activities")]);
@@ -1804,6 +1869,7 @@ async function init(attempt = 1) {
       renderLogin();
       return;
     }
+    // 連不上或 5xx 多半是伺服器還在啟動，等一下再試
     const waking = !e.status || e.status >= 500;
     if (waking && attempt < BOOT_RETRIES) {
       renderBoot("伺服器正在啟動，請稍候…");
@@ -1817,6 +1883,7 @@ async function init(attempt = 1) {
   }
 }
 
+// 登入後網址會多出 #token=...，那是登入憑證，馬上從網址列清掉
 function clearLoginToken() {
   if (location.hash.startsWith("#token=")) {
     history.replaceState(null, "", location.pathname + location.search);
