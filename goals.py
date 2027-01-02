@@ -50,7 +50,8 @@ def ensure_valid_target(metric, target_value):
 
 
 # 現在新增或修改目標的話，會從哪一週開始算
-def effective_week_for(cursor, user):
+# 有給 activity_id 的話，還會避開同一種運動還沒結束的舊目標，不然同一週會有兩個目標
+def effective_week_for(cursor, user, activity_id=None):
     today = today_local(user["timezone"])
     this_week = week_start(today)
     cursor.execute(
@@ -59,7 +60,18 @@ def effective_week_for(cursor, user):
         (user["id"], this_week, this_week + timedelta(days=6)),
     )
     has_records = cursor.fetchone() is not None
-    return goal_effective_week(today, has_records)
+    effective = goal_effective_week(today, has_records)
+    if activity_id is None:
+        return effective
+
+    cursor.execute(
+        "SELECT MAX(end_week) FROM goals WHERE user_id = ? AND activity_id = ?",
+        (user["id"], activity_id),
+    )
+    latest_end_week = cursor.fetchone()[0]
+    if latest_end_week is not None and latest_end_week > effective:
+        return latest_end_week
+    return effective
 
 
 def insert_goal(cursor, user_id, activity_id, metric, target_value, start_week, source):
@@ -92,7 +104,7 @@ def change_goal(cursor, user, goal_id, new_target: Optional[float], source):
     old = load_active_goal(cursor, goal_id, user)
     if new_target is not None:
         ensure_valid_target(old["metric"], new_target)
-    effective = effective_week_for(cursor, user)
+    effective = effective_week_for(cursor, user, old["activity_id"])
     plan = plan_goal_change(old["start_week"], effective)
 
     if plan == "in_place":
@@ -171,7 +183,7 @@ def add_goal(g: GoalIn, user: dict = Depends(current_user), conn=Depends(get_db)
             detail=f"{name}已經有目標了（id {existing[0]}），請修改原本的目標",
         )
 
-    effective = effective_week_for(cursor, user)
+    effective = effective_week_for(cursor, user, g.activity_id)
     new_id = insert_goal(cursor, user["id"], g.activity_id, metric, g.target_value, effective, "manual")
     conn.commit()
     return {"id": new_id, "metric": metric, "unit": UNITS[metric], "effective_week": str(effective)}
