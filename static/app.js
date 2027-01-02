@@ -150,6 +150,23 @@ async function api(method, path, body) {
   throw Object.assign(new Error(message), { status: res.status });
 }
 
+// 包住「儲存」這種動作：還沒做完之前再按一次會直接忽略，避免連按兩下新增兩筆
+function once(action) {
+  let running = false;
+  return async (e) => {
+    if (running) return;
+    running = true;
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      await action();
+    } finally {
+      running = false;
+      button.disabled = false;
+    }
+  };
+}
+
 function toast(message) {
   const node = document.getElementById("toast");
   node.textContent = message;
@@ -1084,6 +1101,8 @@ function buildMealForm(existing) {
     };
   }
 
+  const onSave = once(save);
+
   async function save() {
     error.textContent = "";
     if (!form.eaten_at) {
@@ -1136,7 +1155,7 @@ function buildMealForm(existing) {
       error,
       el("div", { class: "row-buttons" },
         el("button", { type: "button", onclick: closePanel }, "取消"),
-        el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+        el("button", { type: "button", class: "save-btn", onclick: onSave }, "儲存")),
       existing ? el("button", { type: "button", class: "danger-btn", onclick: remove }, "刪除這一餐") : null);
     updatePreview();
   }
@@ -1212,6 +1231,8 @@ function buildProfileForm(first) {
   const box = el("div", { class: first ? "" : "form-box" });
   const error = el("div", { class: "error" });
 
+  const onSave = once(save);
+
   async function save() {
     error.textContent = "";
     if (!form.sex || !form.birth_year || !form.height_cm || (first && !form.weight_kg)) {
@@ -1246,7 +1267,7 @@ function buildProfileForm(first) {
       error,
       el("div", { class: "row-buttons" },
         first ? null : el("button", { type: "button", onclick: closePanel }, "取消"),
-        el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+        el("button", { type: "button", class: "save-btn", onclick: onSave }, "儲存")),
     );
   }
 
@@ -1280,6 +1301,8 @@ function buildWeightPanel() {
     }
   }
 
+  const onSave = once(save);
+
   async function save() {
     error.textContent = "";
     if (!(form.weight_kg > 0)) {
@@ -1306,7 +1329,7 @@ function buildWeightPanel() {
     error,
     el("div", { class: "row-buttons" },
       el("button", { type: "button", onclick: closePanel }, "取消"),
-      el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+      el("button", { type: "button", class: "save-btn", onclick: onSave }, "儲存")),
     el("div", { class: "field-label", style: "margin-top:14px", text: "最近的紀錄" }),
     listBox);
   return box;
@@ -1328,6 +1351,8 @@ function buildManualTargetsForm() {
     const kcal = form.protein_g * 4 + form.fat_g * 9 + form.carbs_g * 4;
     check.textContent = `三大營養素加起來約 ${fmt(kcal)} kcal（目標 ${fmt(form.calories)} kcal）`;
   }
+
+  const onSave = once(save);
 
   async function save() {
     error.textContent = "";
@@ -1361,7 +1386,7 @@ function buildManualTargetsForm() {
     error,
     el("div", { class: "row-buttons" },
       el("button", { type: "button", onclick: closePanel }, "取消"),
-      el("button", { type: "button", class: "save-btn", onclick: save }, "儲存")),
+      el("button", { type: "button", class: "save-btn", onclick: onSave }, "儲存")),
     d.source === "manual" ? el("button", { type: "button", class: "danger-btn", onclick: backToFormula }, "改回公式計算") : null);
   updateCheck();
   return box;
@@ -1589,6 +1614,8 @@ function buildWorkoutForm(existing, presetActivityId) {
     toast(message);
   }
 
+  const onSave = once(save);
+
   async function save() {
     error.textContent = "";
     if (!form.activity_id) {
@@ -1646,7 +1673,7 @@ function buildWorkoutForm(existing, presetActivityId) {
       error,
       el("div", { class: "row-buttons" },
         el("button", { type: "button", onclick: closePanel }, "取消"),
-        form.activity_id && !showPicker ? el("button", { type: "button", class: "save-btn", onclick: save }, "儲存") : null),
+        form.activity_id && !showPicker ? el("button", { type: "button", class: "save-btn", onclick: onSave }, "儲存") : null),
       existing ? el("button", { type: "button", class: "danger-btn", onclick: remove }, "刪除這筆紀錄") : null,
     );
     updatePreview();
@@ -1762,6 +1789,8 @@ function goalForm(existing, back) {
     ];
   }
 
+  const onSave = once(save);
+
   async function save() {
     error.textContent = "";
     if (!(form.target > 0)) {
@@ -1818,7 +1847,7 @@ function goalForm(existing, back) {
       error,
       el("div", { class: "row-buttons" },
         el("button", { type: "button", onclick: back }, "返回"),
-        ready ? el("button", { type: "button", class: "save-btn", onclick: save }, "儲存") : null),
+        ready ? el("button", { type: "button", class: "save-btn", onclick: onSave }, "儲存") : null),
     );
   }
 
